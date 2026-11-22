@@ -2059,11 +2059,71 @@ export default function App() {
   const wordCount = getWordCount();
   const estMinutes = Math.max(1, Math.round(wordCount / speakingPace));
 
-  // Preach Mode Stopwatch
+  // Preach Mode Stopwatch & Source Mode (Manuscript, Sermon Notes, Outline, Study Notes)
   const [preachSeconds, setPreachSeconds] = useState<number>(0);
   const [isPreachTimerRunning, setIsPreachTimerRunning] =
     useState<boolean>(false);
   const [preachFontSize, setPreachFontSize] = useState<number>(1.3);
+  type PreachSourceMode = "manuscript" | "notes" | "outline" | "study";
+  const [preachSource, setPreachSource] = useState<PreachSourceMode>(() => {
+    try {
+      const saved = localStorage.getItem("pulpitflow_preach_source_v1");
+      if (
+        saved === "manuscript" ||
+        saved === "notes" ||
+        saved === "outline" ||
+        saved === "study"
+      ) {
+        return saved;
+      }
+    } catch {}
+    return "manuscript";
+  });
+  const [preachShowScripture, setPreachShowScripture] = useState<boolean>(() => {
+    try {
+      return (
+        localStorage.getItem("pulpitflow_preach_show_scripture_v1") === "true"
+      );
+    } catch {}
+    return false;
+  });
+  const [preachActivePointIdx, setPreachActivePointIdx] = useState<number>(0);
+  const [preachNotesSubView, setPreachNotesSubView] = useState<
+    "organized" | "raw" | "both"
+  >("both");
+
+  const changePreachSource = (nextSource: PreachSourceMode) => {
+    setPreachSource(nextSource);
+    setPreachActivePointIdx(0);
+    try {
+      localStorage.setItem("pulpitflow_preach_source_v1", nextSource);
+    } catch {}
+  };
+
+  const togglePreachShowScripture = () => {
+    setPreachShowScripture((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(
+          "pulpitflow_preach_show_scripture_v1",
+          String(next)
+        );
+      } catch {}
+      return next;
+    });
+  };
+
+  const launchPreachMode = (explicitSource?: PreachSourceMode) => {
+    const resolved: PreachSourceMode =
+      explicitSource ||
+      (editorViewMode === "organizer"
+        ? "notes"
+        : editorViewMode === "outline"
+        ? "outline"
+        : preachSource);
+    changePreachSource(resolved);
+    setShowPreachModal(true);
+  };
 
   useEffect(() => {
     if (!isPreachTimerRunning) return;
@@ -3326,11 +3386,11 @@ ${transitionHtml}`;
                 <button
                   type="button"
                   onClick={() => {
-                    setShowPreachModal(true);
+                    launchPreachMode("manuscript");
                     setShowQuickJumpMenu(false);
                   }}
                   className={`w-full text-left px-3.5 py-2.5 hover:bg-amber-50/70 flex items-start justify-between gap-2 transition-colors border-t border-slate-100 ${
-                    showPreachModal
+                    showPreachModal && preachSource === "manuscript"
                       ? "bg-amber-50/90 text-amber-950 font-semibold"
                       : "text-slate-700"
                   }`}
@@ -3339,14 +3399,42 @@ ${transitionHtml}`;
                     <Play className="w-4 h-4 text-amber-800 fill-current shrink-0 mt-0.5" />
                     <div>
                       <div className="text-xs font-semibold text-amber-950">
-                        Preach Mode
+                        Preach Mode (Manuscript)
                       </div>
                       <div className="text-[11px] text-slate-500 font-normal">
-                        Full-screen pulpit teleprompter &amp; live timer
+                        Full-screen manuscript teleprompter &amp; live timer
                       </div>
                     </div>
                   </div>
-                  {showPreachModal && (
+                  {showPreachModal && preachSource === "manuscript" && (
+                    <Check className="w-3.5 h-3.5 text-amber-800 shrink-0 mt-0.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    launchPreachMode("notes");
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className={`w-full text-left px-3.5 py-2.5 hover:bg-amber-50/70 flex items-start justify-between gap-2 transition-colors ${
+                    showPreachModal && preachSource === "notes"
+                      ? "bg-amber-50/90 text-amber-950 font-semibold"
+                      : "text-slate-700"
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <List className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-semibold text-amber-950">
+                        Preach from Notes
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-normal">
+                        Preach directly from organized or raw sermon notes
+                      </div>
+                    </div>
+                  </div>
+                  {showPreachModal && preachSource === "notes" && (
                     <Check className="w-3.5 h-3.5 text-amber-800 shrink-0 mt-0.5" />
                   )}
                 </button>
@@ -3429,8 +3517,9 @@ ${transitionHtml}`;
 
           <button
             type="button"
-            onClick={() => setShowPreachModal(true)}
+            onClick={() => launchPreachMode()}
             className="bg-amber-800 hover:bg-amber-900 text-white font-semibold text-xs sm:text-sm px-3.5 py-1.5 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            title="Launch Pulpit Preach Mode (preach from Manuscript, Sermon Notes, Outline, or Study Notes)"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             <span>Preach Mode</span>
@@ -5817,7 +5906,7 @@ ${transitionHtml}`;
                       Passage Study Notes &amp; Greek/Hebrew Insights (
                       {currentSermon.passageTag})
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={handleAiWordStudy}
@@ -5844,6 +5933,16 @@ ${transitionHtml}`;
                         className="text-xs text-amber-800 hover:text-amber-950 font-semibold"
                       >
                         Insert into Manuscript &rarr;
+                      </button>
+                      <span className="text-slate-300">·</span>
+                      <button
+                        type="button"
+                        onClick={() => launchPreachMode("study")}
+                        className="px-2 py-0.5 rounded bg-amber-800 hover:bg-amber-900 text-white text-[11px] font-semibold flex items-center gap-1"
+                        title="Open Preach Mode using your Study Notes and Personal Verse Notes"
+                      >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        <span>Preach from Study Notes</span>
                       </button>
                     </div>
                   </div>
@@ -7145,7 +7244,16 @@ ${transitionHtml}`;
                       transitions
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => launchPreachMode("outline")}
+                      className="px-3 py-1.5 bg-amber-800 hover:bg-amber-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs"
+                      title="Open Pulpit Preach Mode directly from your Sermon Outline"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Preach from Outline</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handleAiGenerateOutline}
@@ -7304,8 +7412,8 @@ ${transitionHtml}`;
                     </p>
                   </div>
 
-                  {/* Organization Framework Picker */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  {/* Organization Framework Picker & Direct Preach from Notes Button */}
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[11px] font-semibold text-slate-500">
                       Order Style:
                     </span>
@@ -7328,6 +7436,15 @@ ${transitionHtml}`;
                         Classic 3-Point Homiletical Structure
                       </option>
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => launchPreachMode("notes")}
+                      className="px-3 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors"
+                      title="Open Pulpit Preach Mode to preach directly from your Sermon Notes"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Preach from Notes</span>
+                    </button>
                   </div>
                 </div>
 
@@ -7447,6 +7564,15 @@ ${transitionHtml}`;
                       </div>
 
                       <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => launchPreachMode("notes")}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
+                          title="Open Pulpit Preach Mode using these organized note cards"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Preach from Organized Notes</span>
+                        </button>
                         <button
                           type="button"
                           onClick={syncOrganizedSectionsToOutline}
@@ -8800,25 +8926,125 @@ ${transitionHtml}`;
       {/* ============================================== */}
       {showPreachModal && (
         <div className="fixed inset-0 z-50 bg-slate-950 text-slate-100 flex flex-col font-serif">
-          <div className="px-6 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between flex-none font-sans gap-4 flex-wrap">
-            <div>
-              <h2 className="font-display text-base font-bold text-white tracking-wide">
-                {currentSermon.title || "Untitled Sermon"}
-              </h2>
+          {/* Top Pulpit Control Header */}
+          <div className="px-4 sm:px-6 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between flex-none font-sans gap-3 flex-wrap">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-display text-base font-bold text-white tracking-wide truncate">
+                  {currentSermon.title || "Untitled Sermon"}
+                </h2>
+                <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-semibold">
+                  {preachSource === "manuscript"
+                    ? "Preaching: Full Manuscript"
+                    : preachSource === "notes"
+                    ? "Preaching: Sermon Notes"
+                    : preachSource === "outline"
+                    ? "Preaching: Pulpit Outline"
+                    : "Preaching: Study & Verse Notes"}
+                </span>
+              </div>
               <p className="text-xs text-slate-400">
                 {currentSermon.passageTag || "No passage"} ·{" "}
-                {currentSermon.series || "Standalone"} · Est. ~{estMinutes} mins
+                {currentSermon.series || "Standalone"} · Est. ~
+                {preachSource === "outline" && outlineTotalMinutes > 0
+                  ? outlineTotalMinutes
+                  : preachSource === "notes" &&
+                    currentSermon.organizedSections &&
+                    currentSermon.organizedSections.length > 0
+                  ? currentSermon.organizedSections.reduce(
+                      (sum, s) => sum + (Number(s.estimatedMinutes) || 0),
+                      0
+                    )
+                  : estMinutes}{" "}
+                mins
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            {/* Center: Preach Source Switcher (Manuscript | Sermon Notes | Outline | Study Notes) */}
+            <div className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-slate-700 flex-wrap">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 hidden xl:inline">
+                Preach From:
+              </span>
+              <button
+                type="button"
+                onClick={() => changePreachSource("manuscript")}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  preachSource === "manuscript"
+                    ? "bg-amber-500 text-slate-950 shadow-xs"
+                    : "text-slate-300 hover:text-white hover:bg-slate-700/70"
+                }`}
+                title="Preach from your word-for-word rich-text Manuscript"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Manuscript</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => changePreachSource("notes")}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  preachSource === "notes"
+                    ? "bg-amber-500 text-slate-950 shadow-xs"
+                    : "text-slate-300 hover:text-white hover:bg-slate-700/70"
+                }`}
+                title="Preach directly from your organized or raw Sermon Notes & bullet points"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Sermon Notes</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => changePreachSource("outline")}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  preachSource === "outline"
+                    ? "bg-amber-500 text-slate-950 shadow-xs"
+                    : "text-slate-300 hover:text-white hover:bg-slate-700/70"
+                }`}
+                title="Preach from your Homiletical Outline & Time Budget"
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Outline</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => changePreachSource("study")}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  preachSource === "study"
+                    ? "bg-amber-500 text-slate-950 shadow-xs"
+                    : "text-slate-300 hover:text-white hover:bg-slate-700/70"
+                }`}
+                title="Preach from your Exegesis Scratchpad & Personal Verse-by-Verse Notes"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Study Notes</span>
+              </button>
+            </div>
+
+            {/* Right: Companion Scripture Toggle, Stopwatch, Font Size & Exit */}
+            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+              {/* Toggle Companion Scripture Pane inside Preach Mode */}
+              <button
+                type="button"
+                onClick={togglePreachShowScripture}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  preachShowScripture
+                    ? "bg-amber-500/20 border-amber-400 text-amber-300"
+                    : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white"
+                }`}
+                title="Show active Scripture passage side-by-side alongside your preaching notes"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>
+                  {preachShowScripture ? "Hide Scripture" : "Show Scripture"}
+                </span>
+              </button>
+
               {/* Pulpit Stopwatch */}
-              <div className="flex items-center bg-slate-800 px-3.5 py-1.5 rounded-xl border border-slate-700">
+              <div className="flex items-center bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
                 <Clock className="w-4 h-4 text-amber-400 mr-2" />
-                <span className="font-mono text-lg font-bold text-amber-300 tabular-nums">
+                <span className="font-mono text-base sm:text-lg font-bold text-amber-300 tabular-nums">
                   {formatTimer(preachSeconds)}
                 </span>
-                <div className="flex items-center gap-1 ml-3">
+                <div className="flex items-center gap-1 ml-2.5">
                   <button
                     type="button"
                     onClick={() => setIsPreachTimerRunning((v) => !v)}
@@ -8855,6 +9081,7 @@ ${transitionHtml}`;
                     setPreachFontSize((s) => Math.max(0.95, s - 0.15))
                   }
                   className="px-2.5 py-1 rounded hover:bg-slate-700 font-bold"
+                  title="Decrease Pulpit Font Size"
                 >
                   A-
                 </button>
@@ -8864,6 +9091,7 @@ ${transitionHtml}`;
                     setPreachFontSize((s) => Math.min(2.4, s + 0.15))
                   }
                   className="px-2.5 py-1 rounded hover:bg-slate-700 font-bold"
+                  title="Increase Pulpit Font Size"
                 >
                   A+
                 </button>
@@ -8883,24 +9111,644 @@ ${transitionHtml}`;
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-6 py-12 flex justify-center bg-slate-950 select-text">
-            <div className="max-w-3xl w-full space-y-6">
-              {currentSermon.bigIdea && (
-                <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-700/40 text-amber-200 text-sm font-sans">
-                  <span className="font-bold uppercase tracking-wider text-xs text-amber-400 block mb-1">
-                    The Big Idea ({currentSermon.passageTag})
+          {/* Main Pulpit Content Area (Supports Single View or Side-by-Side Scripture + Notes) */}
+          <div className="flex-1 overflow-hidden flex flex-col lg:flex-row bg-slate-950 select-text">
+            {/* Optional Companion Scripture Pane */}
+            {preachShowScripture && (
+              <div className="w-full lg:w-5/12 xl:w-2/5 max-h-[38vh] lg:max-h-none border-b lg:border-b-0 lg:border-r border-slate-800 bg-slate-900/50 overflow-y-auto px-5 py-6 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800 font-sans">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 block">
+                      Pulpit Scripture Companion ({bibleVersion})
+                    </span>
+                    <h3 className="font-display text-base font-bold text-white">
+                      {activeReferenceBadge}
+                    </h3>
+                  </div>
+                  <span className="text-xs text-slate-400">
+                    {bibleBook} {bibleChapter}
                   </span>
-                  {currentSermon.bigIdea}
                 </div>
-              )}
-              <div
-                style={{ fontSize: `${preachFontSize}rem` }}
-                className="preach-dark-content leading-relaxed"
-                dangerouslySetInnerHTML={{
-                  __html:
-                    currentSermon.notes || "<p>No manuscript notes drafted.</p>",
-                }}
-              />
+
+                <div
+                  style={{ fontSize: `${Math.max(1.0, preachFontSize - 0.1)}rem` }}
+                  className="space-y-3 leading-relaxed"
+                >
+                  {displayedVerses.map((v) => {
+                    const isFocused =
+                      verseStartFilter !== null &&
+                      v.v >= verseStartFilter &&
+                      v.v <= (verseEndFilter ?? verseStartFilter);
+                    const vRefKey = `${bibleBook} ${bibleChapter}:${v.v}`;
+                    const personalNote = (
+                      personalVerseNotes[vRefKey] || ""
+                    ).trim();
+
+                    return (
+                      <div
+                        key={v.v}
+                        className={`p-3 rounded-xl transition-colors ${
+                          isFocused
+                            ? "bg-amber-950/40 border-l-4 border-amber-400 text-white"
+                            : "text-slate-300 hover:bg-slate-900/80"
+                        }`}
+                      >
+                        <div>
+                          <span className="font-mono text-xs font-bold text-amber-400 mr-2 align-super">
+                            {v.v}
+                          </span>
+                          <span>{v.text}</span>
+                        </div>
+                        {personalNote && (
+                          <div className="mt-2 pt-2 border-t border-amber-500/20 text-xs font-sans text-amber-200 flex items-start gap-1.5">
+                            <span className="font-bold uppercase tracking-wider text-[10px] text-amber-400 shrink-0 mt-0.5">
+                              Verse Note:
+                            </span>
+                            <span>{personalNote}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Primary Preaching Surface */}
+            <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-8 sm:py-10 flex justify-center">
+              <div className="max-w-3xl w-full space-y-6">
+                {/* Big Idea Banner (Always visible at the top of the pulpit view) */}
+                {currentSermon.bigIdea && (
+                  <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-700/40 text-amber-200 text-sm font-sans">
+                    <span className="font-bold uppercase tracking-wider text-xs text-amber-400 block mb-1">
+                      The Big Idea ({currentSermon.passageTag})
+                    </span>
+                    {currentSermon.bigIdea}
+                  </div>
+                )}
+
+                {/* ==================================================== */}
+                {/* SOURCE 1: FULL MANUSCRIPT                            */}
+                {/* ==================================================== */}
+                {preachSource === "manuscript" && (
+                  <div
+                    style={{ fontSize: `${preachFontSize}rem` }}
+                    className="preach-dark-content leading-relaxed"
+                    dangerouslySetInnerHTML={{
+                      __html:
+                        currentSermon.notes ||
+                        "<p>No manuscript text drafted yet. Switch to <strong>Sermon Notes</strong> or <strong>Outline</strong> above to preach from your notes.</p>",
+                    }}
+                  />
+                )}
+
+                {/* ==================================================== */}
+                {/* SOURCE 2: SERMON NOTES (ORGANIZED CARDS + RAW NOTES) */}
+                {/* ==================================================== */}
+                {preachSource === "notes" && (() => {
+                  const hasOrganized =
+                    Array.isArray(currentSermon.organizedSections) &&
+                    currentSermon.organizedSections.length > 0;
+                  const rawText = (currentSermon.rawNotes || "").trim();
+                  const hasRaw = rawText.length > 0;
+                  const rawLines = rawText
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+
+                  return (
+                    <div className="space-y-6">
+                      {/* Sub-toolbar for Sermon Notes Preaching */}
+                      <div className="flex items-center justify-between gap-3 flex-wrap p-3 rounded-xl bg-slate-900 border border-slate-800 font-sans text-xs">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-slate-400 font-semibold">
+                            Notes View:
+                          </span>
+                          {hasOrganized && hasRaw ? (
+                            <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+                              {(
+                                [
+                                  { id: "both", label: "Organized + Raw Notes" },
+                                  { id: "organized", label: "Organized Cards" },
+                                  { id: "raw", label: "Raw Bullet Notes" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setPreachNotesSubView(opt.id)}
+                                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                                    preachNotesSubView === opt.id
+                                      ? "bg-amber-500 text-slate-950"
+                                      : "text-slate-300 hover:text-white"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-amber-300 font-semibold">
+                              {hasOrganized
+                                ? `Organized Sermon Movements (${currentSermon.organizedSections?.length})`
+                                : hasRaw
+                                ? "Raw Sermon Notes & Bullet Points"
+                                : "No Sermon Notes Yet"}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Interactive Point Navigation when Organized Notes exist */}
+                        {hasOrganized &&
+                          preachNotesSubView !== "raw" &&
+                          (currentSermon.organizedSections?.length || 0) > 1 && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-slate-400 mr-1">
+                                Active Movement:{" "}
+                                <strong className="text-amber-300">
+                                  {preachActivePointIdx + 1} /{" "}
+                                  {currentSermon.organizedSections?.length}
+                                </strong>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={preachActivePointIdx <= 0}
+                                onClick={() =>
+                                  setPreachActivePointIdx((i) =>
+                                    Math.max(0, i - 1)
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-700 font-semibold"
+                              >
+                                &larr; Prev Point
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  preachActivePointIdx >=
+                                  (currentSermon.organizedSections?.length || 1) -
+                                    1
+                                }
+                                onClick={() =>
+                                  setPreachActivePointIdx((i) =>
+                                    Math.min(
+                                      (currentSermon.organizedSections?.length ||
+                                        1) - 1,
+                                      i + 1
+                                    )
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold"
+                              >
+                                Next Point &rarr;
+                              </button>
+                            </div>
+                          )}
+
+                        {/* Quick-Format Raw Notes button if user only has raw notes */}
+                        {!hasOrganized && hasRaw && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const organized = organizeRawNotesLocally({
+                                rawNotes: rawText,
+                                passageTag:
+                                  currentSermon.passageTag ||
+                                  `${bibleBook} ${bibleChapter}`,
+                                mode: currentSermon.homileticalMode,
+                                framework: notesFramework,
+                                currentBigIdea: currentSermon.bigIdea,
+                              });
+                              updateCurrentSermon({
+                                organizedSections: organized.sections,
+                              });
+                              setPreachNotesSubView("organized");
+                              showToast(
+                                "Structured raw notes into pulpit movement cards"
+                              );
+                            }}
+                            className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold flex items-center gap-1.5"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>Format into Pulpit Cards</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Organized Note Movement Cards */}
+                      {hasOrganized &&
+                        preachNotesSubView !== "raw" &&
+                        currentSermon.organizedSections?.map((sec, idx) => {
+                          const isCurrent = idx === preachActivePointIdx;
+                          const isCompleted = idx < preachActivePointIdx;
+                          return (
+                            <div
+                              key={sec.id || idx}
+                              onClick={() => setPreachActivePointIdx(idx)}
+                              style={{ fontSize: `${preachFontSize}rem` }}
+                              className={`p-6 rounded-2xl border transition-all cursor-pointer space-y-4 ${
+                                isCurrent
+                                  ? "bg-slate-900/95 border-l-8 border-amber-400 border-t-slate-700 border-r-slate-700 border-b-slate-700 shadow-xl"
+                                  : isCompleted
+                                  ? "bg-slate-900/40 border-slate-800/80 opacity-65 hover:opacity-95"
+                                  : "bg-slate-900/65 border-slate-800 hover:border-slate-700"
+                              }`}
+                            >
+                              {/* Movement Top Meta Row */}
+                              <div className="flex items-center justify-between gap-2 flex-wrap font-sans">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span
+                                    className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center ${
+                                      isCurrent
+                                        ? "bg-amber-400 text-slate-950"
+                                        : isCompleted
+                                        ? "bg-emerald-900/70 text-emerald-300"
+                                        : "bg-slate-800 text-slate-300"
+                                    }`}
+                                  >
+                                    {isCompleted ? (
+                                      <Check className="w-4 h-4" />
+                                    ) : (
+                                      idx + 1
+                                    )}
+                                  </span>
+                                  <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300">
+                                    {sec.category}
+                                  </span>
+                                  {sec.scriptureConnection && (
+                                    <span className="text-xs font-semibold text-sky-300 bg-sky-950/60 border border-sky-700/50 px-2.5 py-0.5 rounded">
+                                      {sec.scriptureConnection}
+                                    </span>
+                                  )}
+                                  {isCurrent && (
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 ml-1">
+                                      ● Current Pulpit Point
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-xs font-mono font-semibold text-slate-400 bg-slate-800/90 px-2.5 py-1 rounded-md border border-slate-700">
+                                  ~{sec.estimatedMinutes} min
+                                </span>
+                              </div>
+
+                              {/* Movement Heading */}
+                              <h3 className="font-display font-bold text-white text-[1.25em] leading-snug">
+                                {sec.heading}
+                              </h3>
+
+                              {/* Core Preaching Note Summary */}
+                              {sec.organizedContent && (
+                                <p className="text-slate-100 leading-relaxed">
+                                  {sec.organizedContent}
+                                </p>
+                              )}
+
+                              {/* Bulleted Sub-Points */}
+                              {sec.keyBullets && sec.keyBullets.length > 0 && (
+                                <ul className="space-y-2.5 pl-5 list-disc marker:text-amber-400 text-slate-200">
+                                  {sec.keyBullets.map((b, bIdx) => (
+                                    <li
+                                      key={bIdx}
+                                      className="leading-relaxed pl-1"
+                                    >
+                                      {b}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+
+                              {/* Spoken Bridge / Transition Cue */}
+                              {sec.transitionToNext && (
+                                <div className="pt-3 border-t border-slate-800 flex items-start gap-2 text-[0.88em] text-amber-300/95 italic">
+                                  <span className="font-sans font-bold uppercase tracking-wider text-xs not-italic text-amber-400 bg-amber-950/60 border border-amber-700/50 px-2 py-0.5 rounded shrink-0 mt-0.5">
+                                    Transition
+                                  </span>
+                                  <span>{sec.transitionToNext}</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                      {/* Raw Sermon Notes / Bullet Points Block */}
+                      {hasRaw &&
+                        (!hasOrganized ||
+                          preachNotesSubView === "raw" ||
+                          preachNotesSubView === "both") && (
+                          <div
+                            style={{ fontSize: `${preachFontSize}rem` }}
+                            className="p-6 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4"
+                          >
+                            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800 font-sans">
+                              <div className="flex items-center gap-2">
+                                <FileText className="w-4 h-4 text-amber-400" />
+                                <h3 className="text-sm font-bold uppercase tracking-wider text-amber-300">
+                                  Raw Sermon Notes &amp; Bullet Points
+                                </h3>
+                              </div>
+                              <span className="text-xs text-slate-400">
+                                {rawLines.length} note lines
+                              </span>
+                            </div>
+
+                            <div className="space-y-3 leading-relaxed">
+                              {rawLines.map((line, lIdx) => {
+                                const isBullet = /^[-*•]\s+/.test(line);
+                                const isNumbered = /^\d+[.)]\s+/.test(line);
+                                const isHeading =
+                                  /^#{1,3}\s+/.test(line) ||
+                                  (line.endsWith(":") && line.length < 65);
+                                const cleanLine = line
+                                  .replace(/^[-*•]\s+/, "")
+                                  .replace(/^#{1,3}\s+/, "");
+
+                                if (isHeading) {
+                                  return (
+                                    <h4
+                                      key={lIdx}
+                                      className="font-display font-bold text-amber-300 text-[1.15em] pt-3 first:pt-0"
+                                    >
+                                      {cleanLine}
+                                    </h4>
+                                  );
+                                }
+                                if (isBullet || isNumbered) {
+                                  return (
+                                    <div
+                                      key={lIdx}
+                                      className="flex items-start gap-3 pl-2 text-slate-100"
+                                    >
+                                      <span className="text-amber-400 font-bold select-none">
+                                        {isNumbered
+                                          ? line.match(/^\d+[.)]/)?.[0]
+                                          : "•"}
+                                      </span>
+                                      <span className="flex-1">
+                                        {isNumbered
+                                          ? line.replace(/^\d+[.)]\s+/, "")
+                                          : cleanLine}
+                                      </span>
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <p key={lIdx} className="text-slate-200">
+                                    {line}
+                                  </p>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                      {/* Empty State if no organized or raw notes yet */}
+                      {!hasOrganized && !hasRaw && (
+                        <div className="p-8 rounded-2xl bg-slate-900 border border-slate-800 text-center space-y-4 font-sans">
+                          <Layers className="w-8 h-8 text-amber-400 mx-auto" />
+                          <div className="space-y-1">
+                            <h3 className="text-base font-bold text-white">
+                              No Sermon Notes Added Yet
+                            </h3>
+                            <p className="text-xs text-slate-400 max-w-md mx-auto">
+                              You can load sample notes for{" "}
+                              <strong>{currentSermon.passageTag}</strong> right
+                              now, or return to the Notes Organizer tab to type
+                              your bullet points.
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-center gap-3 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const sample = getSampleRawNotesForPassage(
+                                  currentSermon.passageTag ||
+                                    `${bibleBook} ${bibleChapter}`,
+                                  currentSermon.bigIdea
+                                );
+                                const organized = organizeRawNotesLocally({
+                                  rawNotes: sample,
+                                  passageTag:
+                                    currentSermon.passageTag ||
+                                    `${bibleBook} ${bibleChapter}`,
+                                  mode: currentSermon.homileticalMode,
+                                  framework: notesFramework,
+                                  currentBigIdea: currentSermon.bigIdea,
+                                });
+                                updateCurrentSermon({
+                                  rawNotes: sample,
+                                  organizedSections: organized.sections,
+                                });
+                                showToast(
+                                  `Loaded preaching notes for ${currentSermon.passageTag}`
+                                );
+                              }}
+                              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+                            >
+                              Load Sample Preaching Notes for{" "}
+                              {currentSermon.passageTag}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowPreachModal(false);
+                                setEditorViewMode("organizer");
+                              }}
+                              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700"
+                            >
+                              Open Notes Organizer
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* ==================================================== */}
+                {/* SOURCE 3: HOMILETICAL OUTLINE & TIME BUDGET          */}
+                {/* ==================================================== */}
+                {preachSource === "outline" && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-900 border border-slate-800 font-sans text-xs">
+                      <span className="text-slate-300 font-semibold">
+                        Homiletical Outline ·{" "}
+                        <strong className="text-amber-300">
+                          {(currentSermon.outline || []).length} Movements
+                        </strong>{" "}
+                        ({outlineTotalMinutes} mins planned)
+                      </span>
+                      <span className="text-slate-400">
+                        Tap any movement to mark your current preaching point
+                      </span>
+                    </div>
+
+                    {(currentSermon.outline || []).map((sec, idx) => {
+                      const isCurrent = idx === preachActivePointIdx;
+                      const isCompleted = idx < preachActivePointIdx;
+                      const cumulativeMinsBefore = (currentSermon.outline || [])
+                        .slice(0, idx)
+                        .reduce((acc, s) => acc + (Number(s.minutes) || 0), 0);
+                      const cumulativeMinsAfter =
+                        cumulativeMinsBefore + (Number(sec.minutes) || 0);
+
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => setPreachActivePointIdx(idx)}
+                          style={{ fontSize: `${preachFontSize}rem` }}
+                          className={`p-6 rounded-2xl border transition-all cursor-pointer space-y-3 ${
+                            isCurrent
+                              ? "bg-slate-900/95 border-l-8 border-amber-400 border-t-slate-700 border-r-slate-700 border-b-slate-700 shadow-xl"
+                              : isCompleted
+                              ? "bg-slate-900/40 border-slate-800/80 opacity-65 hover:opacity-95"
+                              : "bg-slate-900/65 border-slate-800 hover:border-slate-700"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-3 flex-wrap font-sans">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center ${
+                                  isCurrent
+                                    ? "bg-amber-400 text-slate-950"
+                                    : isCompleted
+                                    ? "bg-emerald-900/70 text-emerald-300"
+                                    : "bg-slate-800 text-slate-300"
+                                }`}
+                              >
+                                {isCompleted ? (
+                                  <Check className="w-4 h-4" />
+                                ) : (
+                                  idx + 1
+                                )}
+                              </span>
+                              <h3 className="font-display font-bold text-white text-lg sm:text-xl">
+                                {sec.name}
+                              </h3>
+                            </div>
+                            <div className="flex items-center gap-2 text-xs font-mono">
+                              <span className="px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-400/30 text-amber-300 font-bold">
+                                {sec.minutes} min
+                              </span>
+                              <span className="text-slate-400">
+                                ({cumulativeMinsBefore}:00 –{" "}
+                                {cumulativeMinsAfter}:00)
+                              </span>
+                            </div>
+                          </div>
+
+                          {sec.notes && (
+                            <p className="text-slate-100 leading-relaxed pl-9">
+                              {sec.notes}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* ==================================================== */}
+                {/* SOURCE 4: EXEGESIS SCRATCHPAD & VERSE STUDY NOTES    */}
+                {/* ==================================================== */}
+                {preachSource === "study" && (() => {
+                  const scratchpadLines = (currentSermon.scratchpad || "")
+                    .trim()
+                    .split(/\r?\n/)
+                    .filter(Boolean);
+                  const chapterPrefix = `${bibleBook} ${bibleChapter}:`;
+                  const matchingVerseNotes = Object.entries(personalVerseNotes)
+                    .filter(
+                      ([k, v]) => k.startsWith(chapterPrefix) && v.trim()
+                    )
+                    .sort((a, b) => {
+                      const vA = parseInt(a[0].split(":")[1] || "0", 10);
+                      const vB = parseInt(b[0].split(":")[1] || "0", 10);
+                      return vA - vB;
+                    });
+
+                  return (
+                    <div
+                      style={{ fontSize: `${preachFontSize}rem` }}
+                      className="space-y-6"
+                    >
+                      {/* Exegesis Scratchpad Card */}
+                      <div className="p-6 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4">
+                        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800 font-sans">
+                          <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                            Passage Exegesis &amp; Lexical Study Notes (
+                            {currentSermon.passageTag})
+                          </span>
+                        </div>
+                        {scratchpadLines.length > 0 ? (
+                          <div className="space-y-3 leading-relaxed text-slate-100">
+                            {scratchpadLines.map((line, idx) => (
+                              <p key={idx}>{line}</p>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-sm text-slate-400 font-sans">
+                            No exegesis scratchpad notes recorded yet for{" "}
+                            {currentSermon.passageTag}.
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Personal Verse-by-Verse Notes Card */}
+                      <div className="p-6 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4">
+                        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800 font-sans">
+                          <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                            Personal Verse-by-Verse Notes ({bibleBook}{" "}
+                            {bibleChapter})
+                          </span>
+                          <span className="text-xs text-slate-400">
+                            {matchingVerseNotes.length} verse notes
+                          </span>
+                        </div>
+
+                        {matchingVerseNotes.length > 0 ? (
+                          <div className="space-y-4">
+                            {matchingVerseNotes.map(([refKey, noteText]) => {
+                              const vNum = parseInt(
+                                refKey.split(":")[1] || "0",
+                                10
+                              );
+                              const vObj = displayedVerses.find(
+                                (v) => v.v === vNum
+                              );
+                              return (
+                                <div
+                                  key={refKey}
+                                  className="p-4 rounded-xl bg-slate-950/70 border-l-4 border-amber-400 space-y-2"
+                                >
+                                  <div className="flex items-center justify-between font-sans">
+                                    <span className="text-xs font-bold text-amber-300">
+                                      {refKey}
+                                    </span>
+                                  </div>
+                                  {vObj && (
+                                    <p className="text-[0.88em] italic text-slate-300">
+                                      &ldquo;{vObj.text}&rdquo;
+                                    </p>
+                                  )}
+                                  <p className="text-white leading-relaxed">
+                                    {noteText}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="text-sm text-slate-400 font-sans">
+                            Click any verse number in the Scripture Reader to
+                            add personal verse-by-verse notes that will appear
+                            here for preaching.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           </div>
         </div>
