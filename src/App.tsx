@@ -365,12 +365,33 @@ export default function App() {
   // Dropdowns & Modals
   const [showSermonMenu, setShowSermonMenu] = useState<boolean>(false);
   const [showQuickJumpMenu, setShowQuickJumpMenu] = useState<boolean>(false);
-  const [showExportMenu, setShowExportMenu] = useState<boolean>(false);
+  const [showLayoutMenu, setShowLayoutMenu] = useState<boolean>(false);
+  const [showVoiceMenu, setShowVoiceMenu] = useState<boolean>(false);
   const [showAiMenu, setShowAiMenu] = useState<boolean>(false);
   const [showLibraryModal, setShowLibraryModal] = useState<boolean>(false);
   const [showPreachModal, setShowPreachModal] = useState<boolean>(false);
   const [showTranscribeModal, setShowTranscribeModal] = useState<boolean>(false);
   const [showHomileticGuide, setShowHomileticGuide] = useState<boolean>(false);
+  const [showQuickStart, setShowQuickStart] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("pulpitflow_quickstart_dismissed_v1") !== "true";
+    } catch {}
+    return true;
+  });
+
+  const dismissQuickStart = () => {
+    setShowQuickStart(false);
+    try {
+      localStorage.setItem("pulpitflow_quickstart_dismissed_v1", "true");
+    } catch {}
+  };
+
+  const reopenQuickStart = () => {
+    setShowQuickStart(true);
+    try {
+      localStorage.setItem("pulpitflow_quickstart_dismissed_v1", "false");
+    } catch {}
+  };
 
   // Interactive Chapter & Verse Grid Picker Popover
   const [showGridPicker, setShowGridPicker] = useState<boolean>(false);
@@ -1084,8 +1105,6 @@ export default function App() {
     useState<string>("");
   const [newTopicalRef, setNewTopicalRef] = useState<string>("");
   const [speakingPace, setSpeakingPace] = useState<number>(140);
-  const [showTitleSuggestions, setShowTitleSuggestions] =
-    useState<boolean>(false);
   const [showSermonSetupDetails, setShowSermonSetupDetails] =
     useState<boolean>(false);
 
@@ -1897,7 +1916,6 @@ export default function App() {
       outline: localPkg.outline,
       scratchpad: localPkg.scratchpad,
     });
-    setShowTitleSuggestions(true);
 
     if (!options?.runAiEnrichment) {
       showToast(
@@ -2759,7 +2777,6 @@ ${transitionHtml}`;
 
   // Export Actions
   const handleDownloadMarkdown = () => {
-    setShowExportMenu(false);
     const s = currentSermon;
     let md = `# ${s.title || "Untitled Sermon"}\n\n`;
     if (s.series) md += `**Series:** ${s.series}\n`;
@@ -2787,7 +2804,6 @@ ${transitionHtml}`;
   };
 
   const handleCopyPlainText = () => {
-    setShowExportMenu(false);
     const s = currentSermon;
     const tmp = document.createElement("div");
     tmp.innerHTML = s.notes || "";
@@ -2797,7 +2813,6 @@ ${transitionHtml}`;
   };
 
   const handlePrint = () => {
-    setShowExportMenu(false);
     window.print();
   };
 
@@ -2889,9 +2904,11 @@ ${transitionHtml}`;
       onClick={() => {
         setShowSermonMenu(false);
         setShowQuickJumpMenu(false);
-        setShowExportMenu(false);
+        setShowLayoutMenu(false);
+        setShowVoiceMenu(false);
         setShowAiMenu(false);
         setShowGridPicker(false);
+        setShowMobileSplitMenu(false);
       }}
     >
       {/* TOP NAVIGATION BAR */}
@@ -2992,181 +3009,188 @@ ${transitionHtml}`;
           </span>
         </div>
 
-        {/* Center: Uncrowded Tablet & Desktop Split Orientation + Ratio Controls */}
-        <div className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 shrink-0">
-          {/* 1-Tap Orientation Switcher (Side-by-Side vs Stacked Top/Bottom — ideal for Tablets) */}
-          <button
-            type="button"
-            onClick={() =>
-              setWorkspaceSplitDirection((prev) =>
-                prev === "side-by-side" ? "top-bottom" : "side-by-side"
-              )
-            }
-            className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-50 text-slate-800 border border-slate-200/80 shadow-2xs flex items-center gap-1.5 whitespace-nowrap transition-colors mr-0.5"
-            title={
-              workspaceSplitDirection === "side-by-side"
-                ? "Switch to Top & Bottom Stacked Split (Great for Portrait Tablets)"
-                : "Switch to Side-by-Side Left/Right Split (Great for Landscape Tablets)"
-            }
-          >
-            <Columns
-              className={`w-3.5 h-3.5 text-amber-800 transition-transform ${
-                workspaceSplitDirection === "top-bottom" ? "rotate-90" : ""
+        {/* Center: Clean 3-Mode Focus Switcher (Bible | Split | Write) + Layout Options */}
+        <div className="hidden md:flex items-center gap-2 shrink-0">
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">
+            <button
+              type="button"
+              onClick={() => {
+                if (isStackedSplit) {
+                  setMobileSplitMode("bible-only");
+                } else {
+                  setBibleSplitPercent(100);
+                }
+              }}
+              className={`px-3 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                (isStackedSplit
+                  ? mobileSplitMode === "bible-only"
+                  : bibleSplitPercent === 100)
+                  ? "bg-white shadow-xs text-amber-950 font-semibold"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
-            />
-            <span className="font-semibold text-amber-950">
-              {workspaceSplitDirection === "top-bottom"
-                ? "Top / Bottom"
-                : "Side-by-Side"}
-            </span>
-          </button>
+              title="Focus on Scripture reading"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Bible</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setBibleSplitPercent(65);
-              setMobileSplitMode("65-35");
-              setMobileBiblePercent(65);
-            }}
-            className={`px-2 py-1 rounded-lg transition-colors whitespace-nowrap ${
-              (isStackedSplit
-                ? mobileSplitMode === "65-35"
-                : bibleSplitPercent === 65)
-                ? "bg-white shadow-xs text-amber-900 font-semibold"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-            title="65% Scripture / 35% Sermon Notes"
-          >
-            <span>65/35</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setBibleSplitPercent(50);
-              setMobileSplitMode("50-50");
-              setMobileBiblePercent(50);
-            }}
-            className={`px-2 py-1 rounded-lg transition-colors whitespace-nowrap ${
-              (isStackedSplit
-                ? mobileSplitMode === "50-50"
-                : bibleSplitPercent === 50)
-                ? "bg-white shadow-xs text-amber-900 font-semibold"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-            title="Equal 50/50 Split"
-          >
-            <span>50/50</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setBibleSplitPercent(35);
-              setMobileSplitMode("35-65");
-              setMobileBiblePercent(35);
-            }}
-            className={`px-2 py-1 rounded-lg transition-colors whitespace-nowrap ${
-              (isStackedSplit
-                ? mobileSplitMode === "35-65"
-                : bibleSplitPercent === 35)
-                ? "bg-white shadow-xs text-amber-900 font-semibold"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-            title="35% Scripture / 65% Sermon Notes"
-          >
-            <span>35/65</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isStackedSplit) {
-                setMobileSplitMode((prev) =>
-                  prev === "bible-only" ? "50-50" : "bible-only"
-                );
-              } else {
-                setBibleSplitPercent((prev) => (prev === 100 ? 50 : 100));
-              }
-            }}
-            className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap ${
-              (isStackedSplit
-                ? mobileSplitMode === "bible-only"
-                : bibleSplitPercent === 100)
-                ? "bg-amber-800 text-white shadow-xs font-semibold"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-            title="Maximize Scripture Reader to 100%"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Full</span>
-            <span>Bible</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isStackedSplit) {
-                setMobileSplitMode((prev) =>
-                  prev === "notes-only" ? "50-50" : "notes-only"
-                );
-              } else {
-                setBibleSplitPercent((prev) => (prev === 0 ? 50 : 0));
-              }
-            }}
-            className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap ${
-              (isStackedSplit
-                ? mobileSplitMode === "notes-only"
-                : bibleSplitPercent === 0)
-                ? "bg-amber-800 text-white shadow-xs font-semibold"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-            title="Maximize Sermon Notes & Outline to 100%"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Full</span>
-            <span>Notes</span>
-          </button>
-
-          <div className="h-4 w-px bg-slate-200 mx-0.5" />
-
-          {/* Scripture Reader Font Size Control in Top Toolbar */}
-          <div
-            className="flex items-center bg-white rounded-lg border border-slate-200/90 p-0.5 shadow-2xs"
-            title="Adjust Scripture Reader Font Size"
-          >
             <button
               type="button"
-              onClick={decreaseBibleFontSize}
-              disabled={bibleFontSize <= 14}
-              aria-label="Decrease Scripture font size"
-              title="Decrease Scripture text size (A-)"
-              className="px-1.5 py-0.5 rounded text-[11px] font-serif font-bold text-slate-700 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-35 transition-colors"
+              onClick={() => {
+                if (isStackedSplit) {
+                  if (
+                    mobileSplitMode === "bible-only" ||
+                    mobileSplitMode === "notes-only"
+                  ) {
+                    setMobileSplitMode("50-50");
+                    setMobileBiblePercent(50);
+                  }
+                } else if (bibleSplitPercent === 0 || bibleSplitPercent === 100) {
+                  setBibleSplitPercent(50);
+                }
+              }}
+              className={`px-3 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                (isStackedSplit
+                  ? mobileSplitMode !== "bible-only" &&
+                    mobileSplitMode !== "notes-only"
+                  : bibleSplitPercent > 0 && bibleSplitPercent < 100)
+                  ? "bg-white shadow-xs text-amber-950 font-semibold"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+              title="View Bible and Sermon Notes together"
             >
-              A&minus;
+              <Columns
+                className={`w-3.5 h-3.5 transition-transform ${
+                  workspaceSplitDirection === "top-bottom" ? "rotate-90" : ""
+                }`}
+              />
+              <span>Split</span>
             </button>
+
             <button
               type="button"
-              onClick={resetBibleFontSize}
-              title="Current Scripture text size (Tap to reset to 18px)"
-              className="px-1.5 py-0.5 text-[10px] font-mono font-semibold text-amber-900 hover:bg-amber-50 rounded transition-colors"
+              onClick={() => {
+                if (isStackedSplit) {
+                  setMobileSplitMode("notes-only");
+                } else {
+                  setBibleSplitPercent(0);
+                }
+              }}
+              className={`px-3 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                (isStackedSplit
+                  ? mobileSplitMode === "notes-only"
+                  : bibleSplitPercent === 0)
+                  ? "bg-white shadow-xs text-amber-950 font-semibold"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+              title="Focus on writing your sermon"
             >
-              {bibleFontSize}px
+              <FileText className="w-3.5 h-3.5" />
+              <span>Write</span>
             </button>
+          </div>
+
+          {/* Layout & Display Popover (Side-by-Side / Top-Bottom & Split Proportions) */}
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
-              onClick={increaseBibleFontSize}
-              disabled={bibleFontSize >= 28}
-              aria-label="Increase Scripture font size"
-              title="Increase Scripture text size (A+)"
-              className="px-1.5 py-0.5 rounded text-xs font-serif font-bold text-slate-700 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-35 transition-colors"
+              onClick={() => {
+                setShowLayoutMenu((v) => !v);
+                setShowQuickJumpMenu(false);
+                setShowSermonMenu(false);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                showLayoutMenu
+                  ? "bg-amber-50 border-amber-300 text-amber-950 font-semibold"
+                  : "bg-white hover:bg-slate-50 border-slate-200 text-slate-600"
+              }`}
+              title="Adjust split orientation and proportions"
             >
-              A+
+              <span>Layout</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
+
+            {showLayoutMenu && (
+              <div className="absolute left-0 mt-1.5 w-60 bg-white rounded-xl shadow-xl border border-slate-200 p-2.5 z-50 text-xs space-y-2.5">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-slate-400 px-1">
+                    Split Direction
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWorkspaceSplitDirection("side-by-side");
+                        setShowLayoutMenu(false);
+                      }}
+                      className={`py-1.5 px-2 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-1 ${
+                        workspaceSplitDirection === "side-by-side"
+                          ? "bg-white shadow-xs text-amber-950 font-semibold"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Columns className="w-3.5 h-3.5" />
+                      <span>Side-by-Side</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWorkspaceSplitDirection("top-bottom");
+                        setShowLayoutMenu(false);
+                      }}
+                      className={`py-1.5 px-2 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-1 ${
+                        workspaceSplitDirection === "top-bottom"
+                          ? "bg-white shadow-xs text-amber-950 font-semibold"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Columns className="w-3.5 h-3.5 rotate-90" />
+                      <span>Top / Bottom</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1 pt-2 border-t border-slate-100">
+                  <div className="text-[11px] font-semibold text-slate-400 px-1">
+                    Screen Balance (Bible / Notes)
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[
+                      { pct: 65, mode: "65-35" as const, label: "65 / 35" },
+                      { pct: 50, mode: "50-50" as const, label: "50 / 50" },
+                      { pct: 35, mode: "35-65" as const, label: "35 / 65" },
+                    ].map((opt) => {
+                      const active = isStackedSplit
+                        ? mobileSplitMode === opt.mode
+                        : bibleSplitPercent === opt.pct;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => {
+                            setBibleSplitPercent(opt.pct);
+                            setMobileSplitMode(opt.mode);
+                            setMobileBiblePercent(opt.pct);
+                            setShowLayoutMenu(false);
+                          }}
+                          className={`py-1.5 rounded-lg border text-xs font-mono transition-colors ${
+                            active
+                              ? "bg-amber-50 border-amber-300 text-amber-950 font-semibold"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right: Primary Workspace Actions */}
+        {/* Right: Clean Essential Controls (Scripture Text Size, Dark Mode, More/Help, Primary Preach CTA) */}
         <div className="flex items-center gap-2 shrink-0">
           {/* Mobile Top/Bottom Split Screen Mode Selector */}
           <div className="md:hidden relative" onClick={(e) => e.stopPropagation()}>
@@ -3175,8 +3199,8 @@ ${transitionHtml}`;
               onClick={() => {
                 setShowMobileSplitMenu((v) => !v);
                 setShowQuickJumpMenu(false);
-                setShowExportMenu(false);
                 setShowSermonMenu(false);
+                setShowLayoutMenu(false);
               }}
               className="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
               title="Mobile Top/Bottom Split Screen View Options"
@@ -3184,22 +3208,18 @@ ${transitionHtml}`;
               <Columns className="w-3.5 h-3.5 text-amber-800 rotate-90" />
               <span>
                 {mobileSplitMode === "bible-only"
-                  ? "Full Bible"
+                  ? "Bible"
                   : mobileSplitMode === "notes-only"
-                  ? "Full Notes"
-                  : mobileSplitMode === "65-35"
-                  ? "Top 65%"
-                  : mobileSplitMode === "35-65"
-                  ? "Bottom 65%"
-                  : "Split 50/50"}
+                  ? "Notes"
+                  : "Split"}
               </span>
               <ChevronDown className="w-3 h-3 text-amber-800" />
             </button>
 
             {showMobileSplitMenu && (
               <div className="absolute right-0 mt-1.5 w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs font-sans">
-                <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
-                  Mobile Split Screen Layout
+                <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 border-b border-slate-100">
+                  Mobile Split Layout
                 </div>
                 <button
                   type="button"
@@ -3211,15 +3231,14 @@ ${transitionHtml}`;
                   }}
                   className={`w-full text-left px-3.5 py-2 flex items-center justify-between hover:bg-amber-50 ${
                     mobileSplitMode === "50-50"
-                      ? "bg-amber-50/90 font-bold text-amber-950"
+                      ? "bg-amber-50/90 font-semibold text-amber-950"
                       : "text-slate-700"
                   }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] px-1 rounded bg-slate-100 text-slate-700 font-bold">50/50</span>
-                    <span>Equal Split (Top &amp; Bottom)</span>
-                  </div>
-                  {mobileSplitMode === "50-50" && <Check className="w-3.5 h-3.5 text-amber-800" />}
+                  <span>Equal Split (50 / 50)</span>
+                  {mobileSplitMode === "50-50" && (
+                    <Check className="w-3.5 h-3.5 text-amber-800" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -3227,19 +3246,18 @@ ${transitionHtml}`;
                     setMobileSplitMode("65-35");
                     setMobileBiblePercent(65);
                     setShowMobileSplitMenu(false);
-                    showToast("Mobile view: Top Focus (65% Scripture / 35% Notes)");
+                    showToast("Mobile view: More Bible (65 / 35)");
                   }}
                   className={`w-full text-left px-3.5 py-2 flex items-center justify-between hover:bg-amber-50 ${
                     mobileSplitMode === "65-35"
-                      ? "bg-amber-50/90 font-bold text-amber-950"
+                      ? "bg-amber-50/90 font-semibold text-amber-950"
                       : "text-slate-700"
                   }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] px-1 rounded bg-amber-100 text-amber-900 font-bold">65/35</span>
-                    <span>Top Focus (Scripture Reading)</span>
-                  </div>
-                  {mobileSplitMode === "65-35" && <Check className="w-3.5 h-3.5 text-amber-800" />}
+                  <span>More Bible (65 / 35)</span>
+                  {mobileSplitMode === "65-35" && (
+                    <Check className="w-3.5 h-3.5 text-amber-800" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -3247,19 +3265,18 @@ ${transitionHtml}`;
                     setMobileSplitMode("35-65");
                     setMobileBiblePercent(35);
                     setShowMobileSplitMenu(false);
-                    showToast("Mobile view: Bottom Focus (35% Scripture / 65% Notes)");
+                    showToast("Mobile view: More Notes (35 / 65)");
                   }}
                   className={`w-full text-left px-3.5 py-2 flex items-center justify-between hover:bg-amber-50 ${
                     mobileSplitMode === "35-65"
-                      ? "bg-amber-50/90 font-bold text-amber-950"
+                      ? "bg-amber-50/90 font-semibold text-amber-950"
                       : "text-slate-700"
                   }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] px-1 rounded bg-amber-100 text-amber-900 font-bold">35/65</span>
-                    <span>Bottom Focus (Sermon Writing)</span>
-                  </div>
-                  {mobileSplitMode === "35-65" && <Check className="w-3.5 h-3.5 text-amber-800" />}
+                  <span>More Notes (35 / 65)</span>
+                  {mobileSplitMode === "35-65" && (
+                    <Check className="w-3.5 h-3.5 text-amber-800" />
+                  )}
                 </button>
                 <div className="border-t border-slate-100 my-1" />
                 <button
@@ -3267,263 +3284,75 @@ ${transitionHtml}`;
                   onClick={() => {
                     setMobileSplitMode("bible-only");
                     setShowMobileSplitMenu(false);
-                    showToast("Mobile view: Full Screen Scripture Reader");
+                    showToast("Full Screen Bible");
                   }}
                   className={`w-full text-left px-3.5 py-2 flex items-center justify-between hover:bg-amber-50 ${
                     mobileSplitMode === "bible-only"
-                      ? "bg-amber-50/90 font-bold text-amber-950"
+                      ? "bg-amber-50/90 font-semibold text-amber-950"
                       : "text-slate-700"
                   }`}
                 >
-                  <span>Full Screen Scripture (100% Top)</span>
-                  {mobileSplitMode === "bible-only" && <Check className="w-3.5 h-3.5 text-amber-800" />}
+                  <span>Full Screen Bible</span>
+                  {mobileSplitMode === "bible-only" && (
+                    <Check className="w-3.5 h-3.5 text-amber-800" />
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setMobileSplitMode("notes-only");
                     setShowMobileSplitMenu(false);
-                    showToast("Mobile view: Full Screen Sermon Notes");
+                    showToast("Full Screen Notes");
                   }}
                   className={`w-full text-left px-3.5 py-2 flex items-center justify-between hover:bg-amber-50 ${
                     mobileSplitMode === "notes-only"
-                      ? "bg-amber-50/90 font-bold text-amber-950"
+                      ? "bg-amber-50/90 font-semibold text-amber-950"
                       : "text-slate-700"
                   }`}
                 >
-                  <span>Full Screen Notes (100% Bottom)</span>
-                  {mobileSplitMode === "notes-only" && <Check className="w-3.5 h-3.5 text-amber-800" />}
+                  <span>Full Screen Notes</span>
+                  {mobileSplitMode === "notes-only" && (
+                    <Check className="w-3.5 h-3.5 text-amber-800" />
+                  )}
                 </button>
               </div>
             )}
           </div>
 
-          {/* Quick Jump Workflow Dropdown Menu */}
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
+          {/* Compact Scripture Reader Font Size Control (Single unified place in top toolbar) */}
+          <div
+            className="hidden sm:flex items-center bg-slate-100 rounded-lg border border-slate-200 p-0.5"
+            title="Adjust Scripture text size"
+          >
             <button
               type="button"
-              onClick={() => {
-                setShowQuickJumpMenu((v) => !v);
-                setShowSermonMenu(false);
-                setShowExportMenu(false);
-              }}
-              className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                showQuickJumpMenu
-                  ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
-                  : "border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
-              }`}
-              title="Quick Jump between Manuscript, Notes Organizer, Outline, Features, Guide, and Preach Mode"
+              onClick={decreaseBibleFontSize}
+              disabled={bibleFontSize <= 14}
+              aria-label="Decrease Scripture font size"
+              title="Smaller Scripture text"
+              className="px-2 py-1 rounded-md text-xs font-serif font-bold text-slate-700 hover:bg-white hover:text-amber-950 disabled:opacity-35 transition-colors"
             >
-              <Layers className="w-3.5 h-3.5 text-amber-800" />
-              <span>Quick Jump</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              A&minus;
             </button>
-
-            {showQuickJumpMenu && (
-              <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
-                <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-100">
-                  Workflow Quick Jump
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditorViewMode("manuscript");
-                    setShowPreachModal(false);
-                    setShowQuickJumpMenu(false);
-                  }}
-                  className={`w-full text-left px-3.5 py-2.5 hover:bg-amber-50/70 flex items-start justify-between gap-2 transition-colors ${
-                    editorViewMode === "manuscript" && !showPreachModal
-                      ? "bg-amber-50/90 text-amber-950 font-semibold"
-                      : "text-slate-700"
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <FileText className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900">
-                        Manuscript
-                      </div>
-                      <div className="text-[11px] text-slate-500 font-normal">
-                        Draft sermon text, cues &amp; TTS read-aloud
-                      </div>
-                    </div>
-                  </div>
-                  {editorViewMode === "manuscript" && !showPreachModal && (
-                    <Check className="w-3.5 h-3.5 text-amber-800 shrink-0 mt-0.5" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditorViewMode("organizer");
-                    setShowPreachModal(false);
-                    setShowQuickJumpMenu(false);
-                  }}
-                  className={`w-full text-left px-3.5 py-2.5 hover:bg-amber-50/70 flex items-start justify-between gap-2 transition-colors ${
-                    editorViewMode === "organizer" && !showPreachModal
-                      ? "bg-amber-50/90 text-amber-950 font-semibold"
-                      : "text-slate-700"
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <Layers className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900">
-                        Notes Organizer
-                      </div>
-                      <div className="text-[11px] text-slate-500 font-normal">
-                        AI-powered logical sermon note structuring
-                      </div>
-                    </div>
-                  </div>
-                  {editorViewMode === "organizer" && !showPreachModal && (
-                    <Check className="w-3.5 h-3.5 text-amber-800 shrink-0 mt-0.5" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    launchPreachMode("manuscript");
-                    setShowQuickJumpMenu(false);
-                  }}
-                  className={`w-full text-left px-3.5 py-2.5 hover:bg-amber-50/70 flex items-start justify-between gap-2 transition-colors border-t border-slate-100 ${
-                    showPreachModal && preachSource === "manuscript"
-                      ? "bg-amber-50/90 text-amber-950 font-semibold"
-                      : "text-slate-700"
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <Play className="w-4 h-4 text-amber-800 fill-current shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-xs font-semibold text-amber-950">
-                        Preach Mode (Manuscript)
-                      </div>
-                      <div className="text-[11px] text-slate-500 font-normal">
-                        Full-screen manuscript teleprompter &amp; live timer
-                      </div>
-                    </div>
-                  </div>
-                  {showPreachModal && preachSource === "manuscript" && (
-                    <Check className="w-3.5 h-3.5 text-amber-800 shrink-0 mt-0.5" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    launchPreachMode("notes");
-                    setShowQuickJumpMenu(false);
-                  }}
-                  className={`w-full text-left px-3.5 py-2.5 hover:bg-amber-50/70 flex items-start justify-between gap-2 transition-colors ${
-                    showPreachModal && preachSource === "notes"
-                      ? "bg-amber-50/90 text-amber-950 font-semibold"
-                      : "text-slate-700"
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <List className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-xs font-semibold text-amber-950">
-                        Preach from Notes
-                      </div>
-                      <div className="text-[11px] text-slate-500 font-normal">
-                        Preach directly from organized or raw sermon notes
-                      </div>
-                    </div>
-                  </div>
-                  {showPreachModal && preachSource === "notes" && (
-                    <Check className="w-3.5 h-3.5 text-amber-800 shrink-0 mt-0.5" />
-                  )}
-                </button>
-
-                <div className="border-t border-slate-100 mt-1 pt-1 px-2 flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditorViewMode("outline");
-                      setShowPreachModal(false);
-                      setShowQuickJumpMenu(false);
-                    }}
-                    className="flex-1 text-center py-1.5 rounded-md text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    Outline View
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditorViewMode("features");
-                      setShowPreachModal(false);
-                      setShowQuickJumpMenu(false);
-                    }}
-                    className="flex-1 text-center py-1.5 rounded-md text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    Features
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditorViewMode("howto");
-                      setShowPreachModal(false);
-                      setShowQuickJumpMenu(false);
-                    }}
-                    className="flex-1 text-center py-1.5 rounded-md text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    How To Use
-                  </button>
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={resetBibleFontSize}
+              title="Reset Scripture text size to 18px"
+              className="px-1.5 py-1 text-[11px] font-mono font-semibold text-slate-600 hover:bg-white rounded-md transition-colors tabular-nums"
+            >
+              {bibleFontSize}
+            </button>
+            <button
+              type="button"
+              onClick={increaseBibleFontSize}
+              disabled={bibleFontSize >= 28}
+              aria-label="Increase Scripture font size"
+              title="Larger Scripture text"
+              className="px-2 py-1 rounded-md text-xs font-serif font-bold text-slate-700 hover:bg-white hover:text-amber-950 disabled:opacity-35 transition-colors"
+            >
+              A+
+            </button>
           </div>
-
-          {/* Standalone Features & How To Use buttons only on ultra-wide desktop (2xl+) so tablet header stays calm */}
-          <button
-            type="button"
-            onClick={() =>
-              setEditorViewMode((prev) =>
-                prev === "features" ? "manuscript" : "features"
-              )
-            }
-            className={`hidden 2xl:flex px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border items-center gap-1.5 transition-colors whitespace-nowrap ${
-              editorViewMode === "features"
-                ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-            title="Explore All PulpitFlow Features"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-800" />
-            <span>Features</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              setEditorViewMode((prev) =>
-                prev === "howto" ? "manuscript" : "howto"
-              )
-            }
-            className={`hidden 2xl:flex px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border items-center gap-1.5 transition-colors whitespace-nowrap ${
-              editorViewMode === "howto"
-                ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-            title="How To Use PulpitFlow"
-          >
-            <HelpCircle className="w-3.5 h-3.5 text-amber-800" />
-            <span>How To Use</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => launchPreachMode()}
-            className="bg-amber-800 hover:bg-amber-900 text-white font-semibold text-xs sm:text-sm px-3.5 py-1.5 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            title="Launch Pulpit Preach Mode (preach from Manuscript, Sermon Notes, Outline, or Study Notes)"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            <span>Preach Mode</span>
-          </button>
 
           {/* Dark / Light Background Toggle */}
           <button
@@ -3549,67 +3378,247 @@ ${transitionHtml}`;
                 ? "Switch to Light Background"
                 : "Switch to Dark Background"
             }
-            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`p-2 rounded-lg border transition-colors ${
               darkMode
                 ? "border-amber-500/40 bg-slate-800 text-amber-300 hover:bg-slate-700"
-                : "border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+                : "border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
             }`}
           >
             {darkMode ? (
-              <>
-                <Sun className="w-4 h-4 text-amber-400" />
-                <span className="hidden lg:inline">Light</span>
-              </>
+              <Sun className="w-4 h-4 text-amber-400" />
             ) : (
-              <>
-                <Moon className="w-4 h-4 text-slate-600" />
-                <span className="hidden lg:inline">Dark</span>
-              </>
+              <Moon className="w-4 h-4 text-slate-600" />
             )}
           </button>
 
-          {/* Export Dropdown */}
+          {/* Consolidated Help, Guide & Export Menu */}
           <div className="relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
-              onClick={() => setShowExportMenu((v) => !v)}
-              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors"
-              title="Export Sermon"
+              onClick={() => {
+                setShowQuickJumpMenu((v) => !v);
+                setShowSermonMenu(false);
+                setShowLayoutMenu(false);
+              }}
+              className={`px-2.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg border flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                showQuickJumpMenu
+                  ? "bg-amber-50 border-amber-300 text-amber-950 font-semibold"
+                  : "border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+              }`}
+              title="Guide, Export, Audio Studio & Features"
             >
-              <Download className="w-4 h-4 text-slate-600" />
+              <HelpCircle className="w-3.5 h-3.5 text-amber-800" />
+              <span className="hidden sm:inline">Menu</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
 
-            {showExportMenu && (
-              <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+            {showQuickJumpMenu && (
+              <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+                <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 border-b border-slate-100">
+                  Help &amp; Getting Started
+                </div>
                 <button
                   type="button"
-                  onClick={handlePrint}
-                  className="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700 flex items-center gap-2"
+                  onClick={() => {
+                    reopenQuickStart();
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
                 >
-                  <Printer className="w-3.5 h-3.5 text-slate-400" />
-                  Print / Save as PDF
+                  <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Show 3-Step Quick Start Bar</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadMarkdown}
-                  className="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700 flex items-center gap-2"
+                  onClick={() => {
+                    setEditorViewMode("howto");
+                    setShowPreachModal(false);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
                 >
-                  <Download className="w-3.5 h-3.5 text-slate-400" />
-                  Download Markdown (.md)
+                  <HelpCircle className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>How To Use Walkthrough</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleCopyPlainText}
-                  className="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700 flex items-center gap-2"
+                  onClick={() => {
+                    setEditorViewMode("features");
+                    setShowPreachModal(false);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
                 >
-                  <Copy className="w-3.5 h-3.5 text-slate-400" />
-                  Copy Plain Text
+                  <Layers className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Explore All Features</span>
+                </button>
+
+                <div className="px-3 py-1.5 mt-1 text-[11px] font-semibold text-slate-400 border-y border-slate-100">
+                  Preach &amp; Voice Tools
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    launchPreachMode("notes");
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
+                >
+                  <List className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Preach from Sermon Notes</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTranscribeModal(true);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
+                >
+                  <Mic className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Audio Transcription Studio</span>
+                </button>
+
+                <div className="px-3 py-1.5 mt-1 text-[11px] font-semibold text-slate-400 border-y border-slate-100">
+                  Export Sermon
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handlePrint();
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700 flex items-center gap-2.5"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Print / Save as PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDownloadMarkdown();
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700 flex items-center gap-2.5"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Download Markdown (.md)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCopyPlainText();
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700 flex items-center gap-2.5"
+                >
+                  <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Copy Plain Text</span>
                 </button>
               </div>
             )}
           </div>
+
+          {/* Single Primary Action: Preach Mode */}
+          <button
+            type="button"
+            onClick={() => launchPreachMode()}
+            className="bg-amber-800 hover:bg-amber-900 text-white font-semibold text-xs sm:text-sm px-3.5 py-1.5 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            title="Step into full-screen Pulpit Mode (preach from Manuscript, Notes, or Outline)"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>Preach</span>
+          </button>
         </div>
       </header>
+
+      {/* DISMISSIBLE 3-STEP QUICK START BAR FOR NEW USERS */}
+      {showQuickStart && (
+        <div className="bg-amber-50/80 border-b border-amber-200/80 px-4 py-2 flex items-center justify-between gap-3 flex-none text-xs">
+          <div className="flex items-center gap-2 sm:gap-4 overflow-x-auto no-scrollbar py-0.5">
+            <span className="font-semibold text-amber-950 whitespace-nowrap shrink-0">
+              Quick Start:
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setGridPickerTab("book");
+                setShowGridPicker(true);
+                if (isStackedSplit && mobileSplitMode === "notes-only") {
+                  setMobileSplitMode("50-50");
+                } else if (!isStackedSplit && bibleSplitPercent === 0) {
+                  setBibleSplitPercent(50);
+                }
+              }}
+              className="flex items-center gap-1.5 text-slate-700 hover:text-amber-950 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <span className="w-5 h-5 rounded-full bg-amber-800 text-white font-mono text-[11px] font-bold flex items-center justify-center">
+                1
+              </span>
+              <span className="font-medium underline decoration-amber-400/70 underline-offset-2">
+                Pick a Scripture ({activeReferenceBadge})
+              </span>
+            </button>
+            <span aria-hidden="true" className="text-amber-400 shrink-0">
+              &rarr;
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setEditorViewMode("organizer");
+                if (isStackedSplit && mobileSplitMode === "bible-only") {
+                  setMobileSplitMode("50-50");
+                } else if (!isStackedSplit && bibleSplitPercent === 100) {
+                  setBibleSplitPercent(50);
+                }
+              }}
+              className="flex items-center gap-1.5 text-slate-700 hover:text-amber-950 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <span className="w-5 h-5 rounded-full bg-amber-800 text-white font-mono text-[11px] font-bold flex items-center justify-center">
+                2
+              </span>
+              <span className="font-medium underline decoration-amber-400/70 underline-offset-2">
+                Add Notes or Draft Sermon
+              </span>
+            </button>
+            <span aria-hidden="true" className="text-amber-400 shrink-0">
+              &rarr;
+            </span>
+            <button
+              type="button"
+              onClick={() => launchPreachMode()}
+              className="flex items-center gap-1.5 text-slate-700 hover:text-amber-950 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <span className="w-5 h-5 rounded-full bg-amber-800 text-white font-mono text-[11px] font-bold flex items-center justify-center">
+                3
+              </span>
+              <span className="font-medium underline decoration-amber-400/70 underline-offset-2">
+                Preach from Manuscript or Notes
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setEditorViewMode("howto")}
+              className="hidden sm:inline text-[11px] font-semibold text-amber-900 hover:text-amber-950 hover:underline whitespace-nowrap"
+            >
+              Full Guide
+            </button>
+            <button
+              type="button"
+              onClick={dismissQuickStart}
+              className="p-1 rounded-md text-amber-900/70 hover:text-amber-950 hover:bg-amber-200/60 transition-colors"
+              title="Hide Quick Start bar (re-open anytime from Menu)"
+              aria-label="Hide Quick Start bar"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* MAIN SPLIT WORKSPACE (Adaptive for Tablet/Desktop Side-by-Side or Top/Bottom Split) */}
       <main
@@ -3739,38 +3748,28 @@ ${transitionHtml}`;
                 </select>
               </div>
 
-              {/* Right-Side Scripture Bar Actions (Includes Font Size Control + Search + Selects + Sync) */}
+              {/* Right-Side Scripture Bar Actions (Clean & Uncrowded) */}
               <div className="flex items-center gap-1.5 shrink-0">
-                {/* Scripture Reader Font Size Control (A- / Size / A+) */}
+                {/* Mobile-only Scripture Font Size Control (Desktop/Tablet has it in top bar) */}
                 <div
-                  className="inline-flex items-center bg-slate-100 rounded-lg border border-slate-200 p-0.5"
-                  title="Adjust Scripture Reader Font Size"
+                  className="inline-flex sm:hidden items-center bg-slate-100 rounded-lg border border-slate-200 p-0.5"
+                  title="Adjust Scripture text size"
                 >
                   <button
                     type="button"
                     onClick={decreaseBibleFontSize}
                     disabled={bibleFontSize <= 14}
                     aria-label="Decrease Scripture font size"
-                    title="Decrease Scripture text size (A-)"
-                    className="px-2 py-1 rounded-md text-xs font-serif font-bold text-slate-700 hover:bg-white hover:text-amber-950 disabled:opacity-35 transition-colors"
+                    className="px-1.5 py-1 rounded-md text-xs font-serif font-bold text-slate-700 hover:bg-white disabled:opacity-35 transition-colors"
                   >
                     A&minus;
-                  </button>
-                  <button
-                    type="button"
-                    onClick={resetBibleFontSize}
-                    title="Current Scripture text size (Tap to reset to 18px)"
-                    className="px-1.5 py-1 text-[11px] font-mono font-semibold text-amber-950 hover:bg-white rounded-md transition-colors"
-                  >
-                    {bibleFontSize}
                   </button>
                   <button
                     type="button"
                     onClick={increaseBibleFontSize}
                     disabled={bibleFontSize >= 28}
                     aria-label="Increase Scripture font size"
-                    title="Increase Scripture text size (A+)"
-                    className="px-2 py-1 rounded-md text-xs font-serif font-bold text-slate-700 hover:bg-white hover:text-amber-950 disabled:opacity-35 transition-colors"
+                    className="px-1.5 py-1 rounded-md text-xs font-serif font-bold text-slate-700 hover:bg-white disabled:opacity-35 transition-colors"
                   >
                     A+
                   </button>
@@ -3784,24 +3783,10 @@ ${transitionHtml}`;
                       ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
                       : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700"
                   }`}
-                  title="Toggle Quick Passages & Reference Search"
+                  title="Search a passage or pick a quick reference"
                 >
                   <Search className="w-3.5 h-3.5 text-amber-800" />
-                  <span className="hidden sm:inline">Search</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowClassicBibleDropdowns((v) => !v)}
-                  className={`px-2.5 py-1.5 text-xs rounded-lg border flex items-center gap-1 transition-colors whitespace-nowrap ${
-                    showClassicBibleDropdowns
-                      ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
-                      : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700"
-                  }`}
-                  title="Toggle Book, Chapter & Verse Range Dropdown Selectors"
-                >
-                  <Filter className="w-3.5 h-3.5 text-slate-500" />
-                  <span className="hidden lg:inline">Selects</span>
+                  <span className="hidden sm:inline">Find</span>
                 </button>
 
                 <button
@@ -3810,10 +3795,10 @@ ${transitionHtml}`;
                     syncSermonToChosenScripture({ runAiEnrichment: false })
                   }
                   className="px-2.5 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors whitespace-nowrap"
-                  title={`Use ${activeReferenceBadge} for Sermon`}
+                  title={`Link ${activeReferenceBadge} to your sermon notes on the right`}
                 >
                   <Wand2 className="w-3.5 h-3.5" />
-                  <span>Sync Sermon</span>
+                  <span>Use for Sermon</span>
                 </button>
               </div>
             </div>
@@ -4196,7 +4181,7 @@ ${transitionHtml}`;
                   ))}
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5">
                   <input
                     type="text"
                     value={quickSearchQuery}
@@ -4206,24 +4191,36 @@ ${transitionHtml}`;
                         parseAndLoadReference(quickSearchQuery, true);
                       }
                     }}
-                    placeholder="e.g. Romans 8:28 or John 3:16-18"
+                    placeholder="Type passage (e.g. John 3:16)"
                     className="text-xs bg-slate-50 border border-slate-200 rounded-md px-2 py-1 w-48 focus:bg-white focus:outline-none focus:ring-1 focus:ring-amber-700 select-text"
                   />
                   <button
                     type="button"
                     onClick={() => parseAndLoadReference(quickSearchQuery, true)}
                     className="p-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600"
-                    title="Open Passage & Sync Sermon"
+                    title="Open passage and link to sermon"
                   >
                     <Search className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowClassicBibleDropdowns((v) => !v)}
+                    className={`px-2 py-1 text-[11px] rounded-md border transition-colors whitespace-nowrap ${
+                      showClassicBibleDropdowns
+                        ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
+                        : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600"
+                    }`}
+                    title="Show Book, Chapter & Verse dropdowns"
+                  >
+                    Dropdowns
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Bible Sub-Tabs & Active Verse Selection Actions (Clean, Tablet-Friendly Labels) */}
+            {/* Bible Sub-Tabs & Active Verse Selection Actions (Plain-English Labels) */}
             <div className="flex items-center justify-between border-t border-slate-100 pt-1.5 flex-wrap gap-2">
-              <div className="flex items-center gap-3 sm:gap-4 text-xs font-medium overflow-x-auto no-scrollbar scroll-smooth">
+              <div className="flex items-center gap-3.5 sm:gap-5 text-xs font-medium overflow-x-auto no-scrollbar scroll-smooth">
                 <button
                   type="button"
                   onClick={() => setBibleTab("reader")}
@@ -4233,34 +4230,18 @@ ${transitionHtml}`;
                       : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
-                  Reader
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBibleTab("bookmarks")}
-                  className={`pb-1 transition-colors whitespace-nowrap flex items-center gap-1 ${
-                    bibleTab === "bookmarks"
-                      ? "text-amber-900 font-semibold border-b-2 border-amber-800"
-                      : "text-slate-500 hover:text-slate-800"
-                  }`}
-                >
-                  <Bookmark className="w-3.5 h-3.5" />
-                  <span>Bookmarks</span>
-                  <span className="font-mono text-[11px] px-1.5 py-0.2 rounded bg-amber-100/80 text-amber-900">
-                    {bookmarkedVerses.length}
-                  </span>
+                  Scripture
                 </button>
                 <button
                   type="button"
                   onClick={() => setBibleTab("commentaries")}
-                  className={`pb-1 transition-colors whitespace-nowrap flex items-center gap-1 ${
+                  className={`pb-1 transition-colors whitespace-nowrap ${
                     bibleTab === "commentaries"
                       ? "text-amber-900 font-semibold border-b-2 border-amber-800"
                       : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Commentaries</span>
+                  Commentary
                 </button>
                 <button
                   type="button"
@@ -4271,7 +4252,21 @@ ${transitionHtml}`;
                       : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
-                  Themes &amp; Refs
+                  Themes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBibleTab("bookmarks")}
+                  className={`pb-1 transition-colors whitespace-nowrap flex items-center gap-1 ${
+                    bibleTab === "bookmarks"
+                      ? "text-amber-900 font-semibold border-b-2 border-amber-800"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <span>Bookmarks</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    ({bookmarkedVerses.length})
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -4282,7 +4277,7 @@ ${transitionHtml}`;
                       : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
-                  Exegesis
+                  Study Notes
                 </button>
               </div>
 
@@ -6096,93 +6091,53 @@ ${transitionHtml}`;
           )}
 
           {/* Calm, Uncrowded Sermon Studio Header */}
-          <div className="px-3.5 py-2 bg-white border-b border-slate-200 flex-none space-y-2">
-            {/* Row 1: Sermon Title + Metadata Drawer Toggles */}
-            <div className="flex items-center justify-between gap-2">
-              <input
-                type="text"
-                value={currentSermon.title}
-                onChange={(e) =>
-                  updateCurrentSermon({ title: e.target.value })
-                }
-                className="flex-1 min-w-[140px] font-display text-base sm:text-lg font-bold text-slate-900 placeholder:text-slate-300 border-none p-0 focus:outline-none focus:ring-0 select-text truncate"
-                placeholder="Untitled Sermon"
-              />
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {/* Inline Scripture Passage Tag & Sync on wide screens (also inside Big Idea & Setup drawer) */}
-                <div className="hidden xl:flex items-center gap-1 bg-amber-50/80 border border-amber-200/80 rounded-lg px-2 py-1 text-xs shrink-0">
-                  <span className="text-[10px] font-semibold text-amber-800 uppercase">
-                    Text:
+          <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex-none space-y-2">
+            {/* Row 1: Sermon Title + Passage Reference + Single Details Drawer Toggle */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                <input
+                  type="text"
+                  value={currentSermon.title}
+                  onChange={(e) =>
+                    updateCurrentSermon({ title: e.target.value })
+                  }
+                  className="flex-1 min-w-[140px] font-display text-base sm:text-lg font-bold text-slate-900 placeholder:text-slate-300 border-none p-0 focus:outline-none focus:ring-0 select-text truncate"
+                  placeholder="Untitled Sermon"
+                />
+                {currentSermon.passageTag && (
+                  <span className="hidden sm:inline text-xs font-medium text-slate-400 whitespace-nowrap shrink-0">
+                    {currentSermon.passageTag}
                   </span>
-                  <input
-                    type="text"
-                    value={currentSermon.passageTag}
-                    onChange={(e) =>
-                      updateCurrentSermon({ passageTag: e.target.value })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        parseAndLoadReference(currentSermon.passageTag, true);
-                      }
-                    }}
-                    placeholder="e.g. Romans 8:1-17"
-                    className="w-28 text-xs font-semibold text-amber-950 bg-transparent border-none p-0 focus:outline-none select-text"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      parseAndLoadReference(currentSermon.passageTag, true)
-                    }
-                    className="px-1.5 py-0.5 rounded bg-amber-800 hover:bg-amber-900 text-white text-[10px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap"
-                    title="Load this Scripture passage and update Title, Big Idea, Intro Illustration & Manuscript"
-                  >
-                    <Wand2 className="w-2.5 h-2.5" />
-                    <span>Sync</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowTitleSuggestions((v) => !v)}
-                  className={`px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    showTitleSuggestions
-                      ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
-                      : "bg-slate-50 hover:bg-amber-50 text-slate-600 hover:text-amber-900 border-slate-200"
-                  }`}
-                  title="Show or hide sermon title suggestions for the chosen Scripture"
-                >
-                  Title Ideas
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSermonSetupDetails((v) => !v)}
-                  className={`px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 flex items-center gap-1 transition-colors ${
-                    showSermonSetupDetails
-                      ? "bg-amber-100 border-amber-300 text-amber-950 font-semibold"
-                      : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
-                  }`}
-                  title="Toggle Passage Text, Big Idea, Homiletical Approach, Series & Date settings"
-                >
-                  <span>Setup &amp; Big Idea</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${
-                      showSermonSetupDetails ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
+                )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSermonSetupDetails((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 flex items-center gap-1 transition-colors ${
+                  showSermonSetupDetails
+                    ? "bg-amber-50 border-amber-300 text-amber-950 font-semibold"
+                    : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                }`}
+                title="Edit passage, title ideas, Big Idea, preaching style, series & date"
+              >
+                <span>Details</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    showSermonSetupDetails ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
             </div>
 
-            {/* Row 2: View Switcher Tabs (Left) + Voice & AI Homiletics Actions (Right, unclipped) */}
-            <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100">
-              {/* Segmented View Switcher with concise Tablet-friendly labels */}
-              <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs font-medium border border-slate-200 shrink-0 overflow-x-auto no-scrollbar max-w-full">
+            {/* Row 2: Strictly 3 Core Workspace Tabs (Left) + Voice & AI Assist Menus (Right) */}
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-slate-100">
+              {/* 3 Core Writing Modes: Manuscript | Notes | Outline */}
+              <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs font-medium border border-slate-200 shrink-0">
                 <button
                   type="button"
                   onClick={() => setEditorViewMode("manuscript")}
-                  className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
                     editorViewMode === "manuscript"
                       ? "bg-white shadow-xs text-amber-950 font-semibold"
                       : "text-slate-600 hover:text-slate-900"
@@ -6193,19 +6148,18 @@ ${transitionHtml}`;
                 <button
                   type="button"
                   onClick={() => setEditorViewMode("organizer")}
-                  className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap flex items-center gap-1 ${
+                  className={`px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
                     editorViewMode === "organizer"
                       ? "bg-white shadow-xs text-amber-950 font-semibold"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  <Layers className="w-3.5 h-3.5 text-amber-800" />
-                  <span>Organizer</span>
+                  Notes
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditorViewMode("outline")}
-                  className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
                     editorViewMode === "outline"
                       ? "bg-white shadow-xs text-amber-950 font-semibold"
                       : "text-slate-600 hover:text-slate-900"
@@ -6213,62 +6167,31 @@ ${transitionHtml}`;
                 >
                   Outline
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorViewMode("features")}
-                  className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap flex items-center gap-1 ${
-                    editorViewMode === "features"
-                      ? "bg-white shadow-xs text-amber-950 font-semibold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-800" />
-                  <span>Features</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorViewMode("howto")}
-                  className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap flex items-center gap-1 ${
-                    editorViewMode === "howto"
-                      ? "bg-white shadow-xs text-amber-950 font-semibold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <HelpCircle className="w-3.5 h-3.5 text-amber-800" />
-                  <span>Guide</span>
-                </button>
               </div>
 
-              {/* Primary Voice, TTS Read-Aloud & AI Homiletics Actions */}
+              {/* Right: Consolidated Voice Menu & AI Assist Menu */}
               <div className="flex items-center gap-1.5 shrink-0">
-                {/* Manuscript Text-to-Speech (Listen / Pause / Stop) */}
-                <div className="inline-flex items-center rounded-lg border border-amber-300 bg-amber-50/90 p-0.5 shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={handleToggleTtsPlayPause}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                      isTtsPlaying && !isTtsPaused
-                        ? "bg-amber-800 text-white"
-                        : "text-amber-950 hover:bg-amber-100"
-                    }`}
-                    title="Listen to your drafted manuscript aloud to check spoken cadence and identify awkward phrasing"
-                  >
-                    {isTtsPlaying && !isTtsPaused ? (
-                      <Pause className="w-3.5 h-3.5 fill-current" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 text-amber-800" />
-                    )}
-                    <span>
-                      {isTtsSynthesizing
-                        ? "Loading..."
-                        : isTtsPlaying && !isTtsPaused
-                        ? "Pause"
-                        : isTtsPlaying && isTtsPaused
-                        ? "Resume"
-                        : "Listen"}
-                    </span>
-                  </button>
-                  {(isTtsPlaying || showTtsPlayer) && (
+                {/* Inline Active Audio / Dictation Indicator only while running */}
+                {(isTtsPlaying || showTtsPlayer) && (
+                  <div className="inline-flex items-center rounded-lg border border-amber-300 bg-amber-50 p-0.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleTtsPlayPause}
+                      className="px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 bg-amber-800 text-white whitespace-nowrap"
+                    >
+                      {isTtsPlaying && !isTtsPaused ? (
+                        <Pause className="w-3 h-3 fill-current" />
+                      ) : (
+                        <Play className="w-3 h-3 fill-current" />
+                      )}
+                      <span>
+                        {isTtsSynthesizing
+                          ? "Loading..."
+                          : isTtsPlaying && !isTtsPaused
+                          ? "Pause"
+                          : "Resume"}
+                      </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -6276,122 +6199,207 @@ ${transitionHtml}`;
                         setShowTtsPlayer(false);
                       }}
                       className="p-1 rounded hover:bg-amber-200/70 text-amber-900"
-                      title="Stop Audio & Close Listener"
+                      title="Stop audio"
                     >
                       <Square className="w-3 h-3 fill-current" />
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    isDictating ? stopLiveDictation() : startLiveDictation()
-                  }
-                  className={`px-2.5 py-1 rounded-lg border font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    isDictating
-                      ? "bg-rose-50 border-rose-300 text-rose-800"
-                      : "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-950"
-                  }`}
-                  title="Voice Dictation into Manuscript"
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                  <span>{isDictating ? "Listening..." : "Dictate"}</span>
-                </button>
+                {isDictating && (
+                  <button
+                    type="button"
+                    onClick={stopLiveDictation}
+                    className="px-2.5 py-1 rounded-lg border border-rose-300 bg-rose-50 text-rose-800 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Mic className="w-3.5 h-3.5" />
+                    <span>Stop Dictating</span>
+                  </button>
+                )}
 
-                {/* AI Homiletics Menu (Positioned outside overflow-x-auto so dropdown never clips) */}
+                {/* Consolidated Voice & Audio Dropdown */}
                 <div className="relative" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    onClick={() => setShowAiMenu((v) => !v)}
-                    disabled={!!aiLoadingTask}
-                    className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-950 border border-purple-200 font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      setShowVoiceMenu((v) => !v);
+                      setShowAiMenu(false);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      showVoiceMenu
+                        ? "bg-amber-100 border-amber-300 text-amber-950"
+                        : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700"
+                    }`}
+                    title="Listen aloud, dictate by voice, or transcribe audio"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-purple-700" />
-                    <span>{aiLoadingTask || "AI Homiletics"}</span>
-                    <ChevronDown className="w-3 h-3 text-purple-500" />
+                    <Volume2 className="w-3.5 h-3.5 text-amber-800" />
+                    <span>Voice</span>
+                    <ChevronDown className="w-3 h-3 text-slate-400" />
+                  </button>
+
+                  {showVoiceMenu && (
+                    <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+                      <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 border-b border-slate-100">
+                        Voice &amp; Audio Tools
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowVoiceMenu(false);
+                          handleToggleTtsPlayPause();
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800 flex items-start gap-2.5"
+                      >
+                        <Volume2 className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            Listen to Sermon Aloud
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Hear your draft read back to check flow
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowVoiceMenu(false);
+                          isDictating
+                            ? stopLiveDictation()
+                            : startLiveDictation();
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800 flex items-start gap-2.5"
+                      >
+                        <Mic className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {isDictating
+                              ? "Stop Voice Dictation"
+                              : "Dictate into Manuscript"}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Speak your thoughts directly onto the page
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowVoiceMenu(false);
+                          setShowTranscribeModal(true);
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800 flex items-start gap-2.5 border-t border-slate-100 mt-0.5 pt-2"
+                      >
+                        <Upload className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            Transcribe Audio File
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Upload or record voice memos to text
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Plain-English AI Assist Menu */}
+                <div className="relative" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAiMenu((v) => !v);
+                      setShowVoiceMenu(false);
+                    }}
+                    disabled={!!aiLoadingTask}
+                    className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-800" />
+                    <span>{aiLoadingTask || "AI Assist"}</span>
+                    <ChevronDown className="w-3 h-3 text-amber-700" />
                   </button>
 
                   {showAiMenu && (
                     <div className="absolute right-0 mt-1.5 w-72 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
                       <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 border-b border-slate-100">
-                        Gemini Assistant ({currentSermon.passageTag})
+                        AI Sermon Helper ({currentSermon.passageTag})
                       </div>
                       <button
                         type="button"
                         onClick={handleAiGenerateFullSermonFromText}
-                        className="w-full text-left px-3 py-2 hover:bg-purple-50/70 text-slate-800 border-b border-slate-50"
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800 border-b border-slate-50"
                       >
-                        <div className="font-semibold text-purple-950">
-                          Generate Full Sermon from {activeReferenceBadge}
+                        <div className="font-semibold text-amber-950">
+                          Draft Sermon from {activeReferenceBadge}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Title ideas, Big Idea, Intro Illustration &amp;
-                          Manuscript
+                          Create title ideas, Big Idea, opening story &amp;
+                          starter draft
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleAiOrganizeNotes()}
-                        className="w-full text-left px-3 py-2 hover:bg-purple-50/70 text-slate-800 border-b border-slate-50"
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800 border-b border-slate-50"
                       >
-                        <div className="font-semibold text-amber-900">
-                          Organize My Sermon Notes
+                        <div className="font-semibold text-slate-900">
+                          Organize My Rough Notes
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Arrange raw brainstormed notes into logical preaching
+                          Turn brainstormed thoughts into a clear preaching
                           order
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={handleAiGenerateOutline}
-                        className="w-full text-left px-3 py-2 hover:bg-purple-50/70 text-slate-800"
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800"
                       >
                         <div className="font-semibold text-slate-900">
-                          Generate Sermon Outline
+                          Create Sermon Outline
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Build {currentSermon.homileticalMode} structure from{" "}
+                          Build main points and time targets for{" "}
                           {currentSermon.passageTag}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={handleAiWordStudy}
-                        className="w-full text-left px-3 py-2 hover:bg-purple-50/70 text-slate-800"
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800"
                       >
                         <div className="font-semibold text-slate-900">
-                          Original Language Word Study
+                          Word Study (Greek &amp; Hebrew)
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Greek &amp; Hebrew lexical nuances in{" "}
+                          Explore key original-language meanings in{" "}
                           {currentSermon.passageTag}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={handleAiIllustration}
-                        className="w-full text-left px-3 py-2 hover:bg-purple-50/70 text-slate-800"
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800"
                       >
                         <div className="font-semibold text-slate-900">
-                          Generate Intro Illustration &amp; Story
+                          Suggest an Opening Story
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Opening hook &amp; metaphor tailored to{" "}
+                          Add a relatable illustration for{" "}
                           {currentSermon.passageTag}
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={handleAiPolish}
-                        className="w-full text-left px-3 py-2 hover:bg-purple-50/70 text-slate-800"
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800"
                       >
                         <div className="font-semibold text-slate-900">
-                          Pacing &amp; Flow Check
+                          Check Spoken Flow &amp; Pacing
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Evaluate transitions and spoken cadence
+                          Review transitions and readability from the pulpit
                         </div>
                       </button>
                     </div>
@@ -6400,42 +6408,40 @@ ${transitionHtml}`;
               </div>
             </div>
 
-            {/* Clickable Title Suggestions Bar (Collapsible) */}
-            {showTitleSuggestions && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
-                <span className="text-[11px] text-slate-400 font-medium">
-                  Suggestions for {currentSermon.passageTag}:
-                </span>
-                {activeTitleSuggestions.map((t, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => {
-                      updateCurrentSermon({ title: t });
-                      showToast(`Applied sermon title: "${t}"`);
-                    }}
-                    className={`text-[11px] px-2 py-0.5 rounded border transition-colors truncate max-w-[260px] ${
-                      currentSermon.title === t
-                        ? "bg-amber-100/90 border-amber-300 text-amber-950 font-semibold"
-                        : "bg-slate-50 hover:bg-amber-50 border-slate-200 text-slate-600 hover:text-slate-900"
-                    }`}
-                    title={`Click to use title: ${t}`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Collapsible Sermon Setup Drawer (Passage Tag, Homiletical Mode, Series/Date & Big Idea) */}
+            {/* Collapsible Sermon Details Drawer (Passage, Title Ideas, Approach, Series/Date & Big Idea) */}
             {showSermonSetupDetails && (
-              <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+                {/* Clickable Title Ideas inside Details Drawer */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] text-slate-400 font-medium">
+                    Title Ideas:
+                  </span>
+                  {activeTitleSuggestions.map((t, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        updateCurrentSermon({ title: t });
+                        showToast(`Applied sermon title: "${t}"`);
+                      }}
+                      className={`text-[11px] px-2 py-0.5 rounded border transition-colors truncate max-w-[260px] ${
+                        currentSermon.title === t
+                          ? "bg-amber-100/90 border-amber-300 text-amber-950 font-semibold"
+                          : "bg-slate-50 hover:bg-amber-50 border-slate-200 text-slate-600 hover:text-slate-900"
+                      }`}
+                      title={`Click to use title: ${t}`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                   <div className="flex items-center gap-2 flex-wrap">
-                    {/* Passage Text Input inside Setup Drawer for Tablet convenience */}
-                    <div className="flex xl:hidden items-center gap-1 bg-amber-50/80 border border-amber-200/80 rounded-md px-2 py-0.5 text-xs">
-                      <span className="text-[10px] font-semibold text-amber-800 uppercase">
-                        Text:
+                    {/* Passage Text Input inside Details Drawer */}
+                    <div className="flex items-center gap-1 bg-amber-50/80 border border-amber-200/80 rounded-md px-2 py-0.5 text-xs">
+                      <span className="text-[11px] font-semibold text-amber-800">
+                        Passage:
                       </span>
                       <input
                         type="text"
@@ -6462,7 +6468,7 @@ ${transitionHtml}`;
                         className="px-1.5 py-0.5 rounded bg-amber-800 hover:bg-amber-900 text-white text-[10px] font-semibold flex items-center gap-1"
                       >
                         <Wand2 className="w-2.5 h-2.5" />
-                        <span>Sync</span>
+                        <span>Link</span>
                       </button>
                     </div>
 
@@ -6780,17 +6786,17 @@ ${transitionHtml}`;
                 </button>
               </div>
 
-              {/* Right: Pulpit Cue Badges & Audio Transcription Studio */}
+              {/* Right: Pulpit Cues */}
               <div className="flex items-center gap-1.5 shrink-0">
                 <span className="text-[11px] text-slate-400 font-medium">
-                  Cues:
+                  Pulpit Cues:
                 </span>
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={insertReadAloudCueBlock}
                   className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-100 text-amber-950 hover:bg-amber-200 border border-amber-300 shadow-2xs transition-colors"
-                  title="Wrap selected manuscript text in a high-contrast [READ ALOUD] style block for Preach Mode"
+                  title="Wrap selected manuscript text in a high-contrast [READ ALOUD] block for Preach Mode"
                 >
                   [READ ALOUD]
                 </button>
@@ -6829,17 +6835,6 @@ ${transitionHtml}`;
                   className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200"
                 >
                   [RESPONSE]
-                </button>
-
-                <div className="h-4 w-px bg-slate-300 mx-0.5" />
-
-                <button
-                  type="button"
-                  onClick={() => setShowTranscribeModal(true)}
-                  className="px-2 py-0.5 rounded bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-900 text-[11px] font-medium whitespace-nowrap"
-                  title="Open Audio Transcription Studio"
-                >
-                  Transcribe Audio
                 </button>
               </div>
             </div>
