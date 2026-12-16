@@ -1,0 +1,381 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile and workspace settings for a preacher syncing PulpitFlow across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Preacher display name."
+        },
+        "churchName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional church or ministry name."
+        },
+        "defaultTargetMinutes": {
+          "type": "integer",
+          "description": "Default Preach Mode countdown duration in minutes (5-120)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["ownerId", "displayName", "churchName", "defaultTargetMinutes", "createdAt", "updatedAt"]
+    },
+    "Sermon": {
+      "title": "Sermon",
+      "description": "A complete sermon document including manuscript, raw notes, outline, and study notes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "series": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "passageTag": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "homileticalMode": {
+          "type": "string",
+          "enum": ["expository", "textual", "topical"],
+          "maxLength": 20
+        },
+        "bigIdea": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "scratchpad": {
+          "type": "string",
+          "maxLength": 40000
+        },
+        "rawNotes": {
+          "type": "string",
+          "maxLength": 80000
+        },
+        "outline": {
+          "type": "array",
+          "description": "Structured outline sections (max 30)."
+        },
+        "organizedNotes": {
+          "type": "array",
+          "description": "Organized sermon note cards (max 30)."
+        },
+        "topicalPassages": {
+          "type": "array",
+          "description": "Supporting Scripture passages (max 30)."
+        },
+        "titleSuggestions": {
+          "type": "array",
+          "description": "Alternative title ideas (max 15)."
+        },
+        "blocks": {
+          "type": "array",
+          "description": "Optional color-coded modular sermon blocks (max 50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "series",
+        "date",
+        "passageTag",
+        "homileticalMode",
+        "bigIdea",
+        "notes",
+        "scratchpad",
+        "rawNotes",
+        "outline",
+        "organizedNotes",
+        "topicalPassages",
+        "titleSuggestions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Saved Scripture passage bookmark.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "book": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "chapter": {
+          "type": "integer"
+        },
+        "verseStart": {
+          "type": "integer"
+        },
+        "verseEnd": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "reference": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "excerpt": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "book",
+        "chapter",
+        "verseStart",
+        "verseEnd",
+        "version",
+        "reference",
+        "excerpt",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VerseNote": {
+      "title": "VerseNote",
+      "description": "Personal study note attached to a specific Bible verse.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verseKey": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "verseKey", "content", "createdAt", "updatedAt"]
+    },
+    "Illustration": {
+      "title": "Illustration",
+      "description": "Reusable sermon illustration, story, quote, or ministry moment stored in the preacher's vault.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Story", "Quote", "History", "Personal", "Metaphor", "Prayer"],
+          "maxLength": 24
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "scriptureRef": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "tags": {
+          "type": "array",
+          "description": "Searchable topic tags (max 10)."
+        },
+        "usedIn": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "content",
+        "source",
+        "scriptureRef",
+        "tags",
+        "usedIn",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CalendarEntry": {
+      "title": "CalendarEntry",
+      "description": "Scheduled Sunday or midweek message inside a preacher's series and preaching calendar.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "seriesName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "weekNumber": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "passage": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planned", "drafting", "ready", "preached"],
+          "maxLength": 20
+        },
+        "linkedSermonId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "seriesName",
+        "weekNumber",
+        "title",
+        "passage",
+        "status",
+        "linkedSermonId",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and workspace preferences."
+    },
+    "/users/{userId}/sermons/{sermonId}": {
+      "schema": { "$ref": "#/entities/Sermon" },
+      "description": "User's synced sermon library."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "User's saved Scripture bookmarks."
+    },
+    "/users/{userId}/verseNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/VerseNote" },
+      "description": "User's verse-by-verse study notes."
+    },
+    "/users/{userId}/illustrations/{illustrationId}": {
+      "schema": { "$ref": "#/entities/Illustration" },
+      "description": "User's personal reusable Illustration & Quote Vault."
+    },
+    "/users/{userId}/calendarEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/CalendarEntry" },
+      "description": "User's Sermon Series & Preaching Calendar entries."
+    }
+  }
+}

@@ -789,6 +789,123 @@ Current Sermon Big Idea: ${bigIdea}`;
     }
   });
 
+  // 9. Sunday Bulletin Handout & Small Group Discussion Guide Generator
+  app.post("/api/gemini/handout-guide", async (req, res) => {
+    try {
+      const {
+        sermonTitle = "Sunday Message",
+        passage = "Romans 8:1-17",
+        series = "",
+        date = "",
+        bigIdea = "",
+        manuscriptText = "",
+        outlinePoints = [],
+      } = req.body;
+
+      const ai = getAiClient();
+      const systemInstruction = `You are an experienced local church pastor and small-group curriculum writer.
+Transform the preacher's sermon into two immediately usable congregation resources:
+1. A Sunday Bulletin Handout with 3 to 5 clear fill-in-the-blank points (each containing a concise statement with "____________" where the key answer word goes, plus the exact answerWord and scriptureRef) and a practical sundayTakeaway.
+2. A Midweek Small Group Discussion Guide with a warm icebreaker, 5 to 7 thoughtful Scripture-rooted discussion questions, a concrete weeklyChallenge, and a brief closingPrayer.
+Keep everything warm, biblically faithful, and directly grounded in the sermon's passage and manuscript.`;
+
+      const outlineSummary = Array.isArray(outlinePoints)
+        ? outlinePoints
+            .map((p: any, idx: number) => `${idx + 1}. ${p.name}: ${p.notes}`)
+            .join("\n")
+        : "";
+
+      const prompt = `Sermon Title: ${sermonTitle}
+Scripture Passage: ${passage}
+Series: ${series}
+Date: ${date}
+Big Idea: ${bigIdea}
+Outline:
+${outlineSummary}
+
+Manuscript Excerpt:
+${String(manuscriptText || "").slice(0, 6000)}`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              sermonTitle: { type: Type.STRING },
+              passage: { type: Type.STRING },
+              date: { type: Type.STRING },
+              series: { type: Type.STRING },
+              bigIdea: { type: Type.STRING },
+              memoryVerse: { type: Type.STRING },
+              fillInBlanks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    heading: { type: Type.STRING },
+                    statementWithBlank: { type: Type.STRING },
+                    answerWord: { type: Type.STRING },
+                    scriptureRef: { type: Type.STRING },
+                  },
+                  required: [
+                    "heading",
+                    "statementWithBlank",
+                    "answerWord",
+                    "scriptureRef",
+                  ],
+                },
+              },
+              sundayTakeaway: { type: Type.STRING },
+              icebreaker: { type: Type.STRING },
+              discussionQuestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    question: { type: Type.STRING },
+                    scripturePointer: { type: Type.STRING },
+                  },
+                  required: ["question", "scripturePointer"],
+                },
+              },
+              weeklyChallenge: { type: Type.STRING },
+              closingPrayer: { type: Type.STRING },
+            },
+            required: [
+              "sermonTitle",
+              "passage",
+              "date",
+              "series",
+              "bigIdea",
+              "memoryVerse",
+              "fillInBlanks",
+              "sundayTakeaway",
+              "icebreaker",
+              "discussionQuestions",
+              "weeklyChallenge",
+              "closingPrayer",
+            ],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? "{}").trim();
+      const parsed = JSON.parse(rawText);
+      res.json({ guide: parsed });
+    } catch (error: any) {
+      console.error("Handout guide generation error:", error);
+      res.status(500).json({
+        error:
+          error?.message ||
+          "Failed to generate Bulletin Handout & Small Group Guide.",
+      });
+    }
+  });
+
   // Vite middleware for development or static serving for production
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

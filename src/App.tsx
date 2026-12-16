@@ -47,7 +47,63 @@ import {
   AlertTriangle,
   Moon,
   Sun,
+  Calendar,
+  Cloud,
+  CloudOff,
+  Users,
+  Timer,
+  ShieldCheck,
+  ChevronUp,
+  Loader2,
+  Lock,
 } from "lucide-react";
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User,
+} from "firebase/auth";
+import { auth, googleProvider } from "./lib/firebase";
+import {
+  deleteBookmarkFromCloud,
+  deleteCalendarEntryFromCloud,
+  deleteIllustrationFromCloud,
+  deleteSermonFromCloud,
+  ensureUserProfile,
+  fetchAllCloudData,
+  saveBookmarkToCloud,
+  saveCalendarEntryToCloud,
+  saveIllustrationToCloud,
+  saveSermonToCloud,
+  saveVerseNoteToCloud,
+  SyncableBookmark,
+  SyncableSermon,
+  updateUserProfileInCloud,
+} from "./lib/cloudSync";
+import {
+  CalendarEntryItem,
+  CloudUserProfile,
+  IllustrationItem,
+  SermonBlock,
+} from "./types/preacherTools";
+import { CloudSyncModal } from "./components/CloudSyncModal";
+import { IllustrationVaultModal } from "./components/IllustrationVaultModal";
+import { PreachingCalendarModal } from "./components/PreachingCalendarModal";
+import { HandoutGuideModal } from "./components/HandoutGuideModal";
+import {
+  BLOCK_TYPE_CONFIG,
+  SermonBlocksEditor,
+} from "./components/SermonBlocksEditor";
+import { SermonArchiveSearchModal } from "./components/SermonArchiveSearchModal";
+import {
+  OfflineIndicator,
+  PWAInstallButton,
+} from "./components/PWAInstallControls";
+import {
+  DetectedScriptureRef,
+  detectLatestScriptureRef,
+  fetchScriptureExcerpt,
+} from "./lib/scriptureAutoInsert";
 import {
   BIBLE_BOOK_CHAPTERS,
   BIBLE_BOOK_GROUPS,
@@ -76,6 +132,58 @@ const BOOKMARKS_STORAGE_KEY = "pulpitflow_verse_bookmarks_v1";
 const ACTIVE_PASSAGE_STORAGE_KEY = "pulpitflow_active_passage_v1";
 const BIBLE_SCROLL_STORAGE_KEY = "pulpitflow_bible_scroll_positions_v1";
 const VERSE_NOTES_STORAGE_KEY = "pulpitflow_personal_verse_notes_v1";
+const ILLUSTRATIONS_STORAGE_KEY = "pulpitflow_illustrations_vault_v1";
+const CALENDAR_STORAGE_KEY = "pulpitflow_preaching_calendar_v1";
+
+const DEFAULT_ILLUSTRATIONS: IllustrationItem[] = [
+  {
+    id: "ill_starter_1",
+    title: "The Anchor We Cannot See",
+    category: "Metaphor",
+    content:
+      "When a ship drops anchor in a storm, the sailors cannot see the seabed beneath the waves—yet the anchor holds because of what it is fastened to, not because of how calm the surface looks. In the same way, Christian assurance rests on Christ's finished work, not our shifting feelings.",
+    source: "Classic Pastoral Metaphor",
+    scriptureRef: "Hebrews 6:19",
+    tags: ["hope", "assurance", "storms", "faith"],
+    usedIn: "",
+  },
+  {
+    id: "ill_starter_2",
+    title: "Paid in Full — No Double Jeopardy",
+    category: "Story",
+    content:
+      "In a courtroom, once a debt has been legally satisfied and the judge slams the gavel 'Dismissed,' the prosecutor cannot walk out into the hallway and charge the defendant all over again. That is the courtroom force of Paul's opening shout in Romans 8:1—there is now no condemnation.",
+    source: "Pastoral Study Note",
+    scriptureRef: "Romans 8:1",
+    tags: ["grace", "justification", "freedom", "gospel"],
+    usedIn: "",
+  },
+  {
+    id: "ill_starter_3",
+    title: "Augustine on Restless Hearts",
+    category: "Quote",
+    content:
+      "\"You have made us for Yourself, O Lord, and our heart is restless until it rests in You.\"",
+    source: "Augustine of Hippo, Confessions",
+    scriptureRef: "Psalm 62:1",
+    tags: ["rest", "worship", "longing", "peace"],
+    usedIn: "",
+  },
+];
+
+const DEFAULT_CALENDAR_ENTRIES: CalendarEntryItem[] = [
+  {
+    id: "cal_starter_1",
+    date: new Date().toISOString().slice(0, 10),
+    seriesName: "Life in the Spirit",
+    weekNumber: 1,
+    title: "No Condemnation: Freedom in Christ",
+    passage: "Romans 8:1-17",
+    status: "drafting",
+    linkedSermonId: DEFAULT_SERMONS[0]?.id || "",
+    notes: "Launch Sunday for the Romans 8 expository series.",
+  },
+];
 
 function formatPassageReference(
   book: string,
@@ -372,6 +480,58 @@ export default function App() {
   const [showPreachModal, setShowPreachModal] = useState<boolean>(false);
   const [showTranscribeModal, setShowTranscribeModal] = useState<boolean>(false);
   const [showHomileticGuide, setShowHomileticGuide] = useState<boolean>(false);
+  const [showCloudSyncModal, setShowCloudSyncModal] = useState<boolean>(false);
+  const [showIllustrationVault, setShowIllustrationVault] =
+    useState<boolean>(false);
+  const [showPreachingCalendar, setShowPreachingCalendar] =
+    useState<boolean>(false);
+  const [showHandoutGuide, setShowHandoutGuide] = useState<boolean>(false);
+
+  // Cloud Sync (Firebase Auth + Firestore)
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [isCloudSyncing, setIsCloudSyncing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [cloudProfile, setCloudProfile] = useState<CloudUserProfile>({
+    displayName: "Pastor",
+    churchName: "",
+    defaultTargetMinutes: 30,
+  });
+
+  // Personal Illustration & Quote Vault
+  const [illustrations, setIllustrations] = useState<IllustrationItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(ILLUSTRATIONS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return DEFAULT_ILLUSTRATIONS;
+  });
+
+  // Sermon Series & Preaching Calendar
+  const [calendarEntries, setCalendarEntries] = useState<CalendarEntryItem[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(CALENDAR_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+      return DEFAULT_CALENDAR_ENTRIES;
+    }
+  );
+
+  // Parallel Bible Translation Comparison
+  const [parallelMode, setParallelMode] = useState<boolean>(false);
+  const [parallelVersion, setParallelVersion] = useState<string>("KJV");
+  const [parallelVerses, setParallelVerses] = useState<VerseItem[]>([]);
+  const [isLoadingParallel, setIsLoadingParallel] = useState<boolean>(false);
+  const parallelCacheRef = useRef<Record<string, VerseItem[]>>({});
+
   const [showQuickStart, setShowQuickStart] = useState<boolean>(() => {
     try {
       return localStorage.getItem("pulpitflow_quickstart_dismissed_v1") !== "true";
@@ -640,6 +800,9 @@ export default function App() {
     const exists = bookmarkedVerses.some((b) => b.id === id);
     if (exists) {
       setBookmarkedVerses((prev) => prev.filter((b) => b.id !== id));
+      if (cloudUser) {
+        deleteBookmarkFromCloud(cloudUser.uid, id).catch(() => {});
+      }
       showToast(`Removed bookmark for ${book} ${chapter}:${verse}`);
     } else {
       const newEntry: BookmarkedVerse = {
@@ -653,6 +816,20 @@ export default function App() {
         createdAt: new Date().toISOString().split("T")[0],
       };
       setBookmarkedVerses((prev) => [newEntry, ...prev]);
+      if (cloudUser) {
+        saveBookmarkToCloud(cloudUser.uid, {
+          id: newEntry.id,
+          book: newEntry.book,
+          chapter: newEntry.chapter,
+          verseStart: newEntry.verse,
+          verseEnd: newEntry.verse,
+          version: newEntry.version,
+          reference: `${newEntry.book} ${newEntry.chapter}:${newEntry.verse}`,
+          excerpt: newEntry.text,
+          note: newEntry.note || "",
+          createdAt: newEntry.createdAt,
+        }).catch(() => {});
+      }
       showToast(`Bookmarked ${book} ${chapter}:${verse}`);
     }
   };
@@ -1095,8 +1272,14 @@ export default function App() {
 
   // Right Pane Mode
   const [editorViewMode, setEditorViewMode] = useState<
-    "manuscript" | "organizer" | "outline" | "features" | "howto"
+    "manuscript" | "blocks" | "organizer" | "outline" | "features" | "howto"
   >("manuscript");
+  const [detectedManuscriptRef, setDetectedManuscriptRef] =
+    useState<DetectedScriptureRef | null>(null);
+  const [dismissedManuscriptRef, setDismissedManuscriptRef] =
+    useState<string>("");
+  const [isInsertingDetectedRef, setIsInsertingDetectedRef] =
+    useState<boolean>(false);
   const [notesFramework, setNotesFramework] =
     useState<NotesOrganizationFramework>("expository-flow");
   const [organizerSuggestedTitle, setOrganizerSuggestedTitle] =
@@ -1513,6 +1696,28 @@ export default function App() {
     isInternalEditorUpdate.current = true;
     updateCurrentSermon({ notes: editorRef.current.innerHTML });
     saveEditorSelection();
+
+    // Detect typed Scripture reference near cursor for 1-tap insertion
+    let textNearCursor = "";
+    const sel = window.getSelection();
+    if (sel && sel.anchorNode && editorRef.current.contains(sel.anchorNode)) {
+      const nodeText = sel.anchorNode.textContent || "";
+      const offset = Math.min(sel.anchorOffset, nodeText.length);
+      textNearCursor = nodeText.slice(Math.max(0, offset - 120), offset + 20);
+    }
+    if (!textNearCursor.trim()) {
+      const fullText = editorRef.current.innerText || "";
+      textNearCursor = fullText.slice(-220);
+    }
+    const found = detectLatestScriptureRef(textNearCursor);
+    if (found && found.canonicalRef !== dismissedManuscriptRef) {
+      const alreadyQuoted = (editorRef.current.innerText || "").includes(
+        `— ${found.canonicalRef}`
+      );
+      setDetectedManuscriptRef(alreadyQuoted ? null : found);
+    } else if (!found) {
+      setDetectedManuscriptRef(null);
+    }
   };
 
   const insertHtmlAtCursor = (html: string) => {
@@ -1529,6 +1734,235 @@ export default function App() {
     isInternalEditorUpdate.current = true;
     updateCurrentSermon({ notes: editorRef.current.innerHTML });
     saveEditorSelection();
+  };
+
+  const escapeHtmlText = (raw: string) =>
+    String(raw || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const handleInsertDetectedManuscriptRef = async () => {
+    if (!detectedManuscriptRef || isInsertingDetectedRef) return;
+    setIsInsertingDetectedRef(true);
+    try {
+      const verseText = await fetchScriptureExcerpt(
+        detectedManuscriptRef,
+        bibleVersion
+      );
+      if (!verseText) {
+        showToast(
+          `Could not load ${detectedManuscriptRef.canonicalRef} (${bibleVersion}).`
+        );
+        return;
+      }
+      const quoteHtml = `<blockquote class="scripture-quote">&ldquo;${escapeHtmlText(
+        verseText
+      )}&rdquo;<br/><strong>&mdash; ${escapeHtmlText(
+        detectedManuscriptRef.canonicalRef
+      )} (${escapeHtmlText(bibleVersion)})</strong></blockquote><p><br/></p>`;
+      insertHtmlAtCursor(quoteHtml);
+      setDismissedManuscriptRef(detectedManuscriptRef.canonicalRef);
+      setDetectedManuscriptRef(null);
+      showToast(
+        `Inserted ${detectedManuscriptRef.canonicalRef} (${bibleVersion})`
+      );
+    } finally {
+      setIsInsertingDetectedRef(false);
+    }
+  };
+
+  const handleUpdateSermonBlocks = (nextBlocks: SermonBlock[]) => {
+    updateCurrentSermon({ blocks: nextBlocks });
+  };
+
+  const importManuscriptToBlocks = () => {
+    const html = (currentSermon.notes || "").trim();
+    const parsedBlocks: SermonBlock[] = [];
+
+    if (html) {
+      try {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const children = Array.from(doc.body.children);
+        let pendingPointTitle = "";
+        let pendingBody: string[] = [];
+
+        const flushPendingPoint = () => {
+          if (pendingPointTitle || pendingBody.length > 0) {
+            parsedBlocks.push({
+              id: `blk_${Date.now()}_${parsedBlocks.length}`,
+              type: "point",
+              title: pendingPointTitle || "Sermon Movement",
+              content: pendingBody.join("\n\n").trim(),
+              collapsed: false,
+              locked: false,
+            });
+            pendingPointTitle = "";
+            pendingBody = [];
+          }
+        };
+
+        for (const el of children) {
+          const tag = el.tagName.toLowerCase();
+          const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+          if (!text) continue;
+
+          if (tag === "h1" || tag === "h2" || tag === "h3") {
+            flushPendingPoint();
+            pendingPointTitle = text;
+          } else if (tag === "blockquote") {
+            flushPendingPoint();
+            const isScripture =
+              el.classList.contains("scripture-quote") ||
+              Boolean(detectLatestScriptureRef(text));
+            const ref = detectLatestScriptureRef(text);
+            parsedBlocks.push({
+              id: `blk_${Date.now()}_${parsedBlocks.length}`,
+              type: isScripture ? "scripture" : "quote",
+              title: isScripture
+                ? ref?.canonicalRef || "Scripture Reading"
+                : "Memorable Quote",
+              content: text,
+              scriptureRef: ref?.canonicalRef,
+              collapsed: false,
+              locked: false,
+            });
+          } else if (text.endsWith("?") && text.length < 220) {
+            flushPendingPoint();
+            parsedBlocks.push({
+              id: `blk_${Date.now()}_${parsedBlocks.length}`,
+              type: "question",
+              title: "Reflection Question",
+              content: text,
+              collapsed: false,
+              locked: false,
+            });
+          } else if (
+            /\b(this week|application|takeaway|step of obedience|live this out)\b/i.test(
+              text
+            )
+          ) {
+            flushPendingPoint();
+            parsedBlocks.push({
+              id: `blk_${Date.now()}_${parsedBlocks.length}`,
+              type: "application",
+              title: "Application",
+              content: text,
+              collapsed: false,
+              locked: false,
+            });
+          } else {
+            pendingBody.push(text);
+          }
+        }
+        flushPendingPoint();
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (parsedBlocks.length === 0 && (currentSermon.outline || []).length > 0) {
+      for (let i = 0; i < currentSermon.outline.length; i++) {
+        const item = currentSermon.outline[i];
+        parsedBlocks.push({
+          id: `blk_${Date.now()}_${i}`,
+          type: i === 0 ? "story" : "point",
+          title: item.name || `Point ${i + 1}`,
+          content: item.notes || "",
+          collapsed: false,
+          locked: false,
+        });
+      }
+    }
+
+    if (parsedBlocks.length === 0) {
+      parsedBlocks.push(
+        {
+          id: `blk_${Date.now()}_0`,
+          type: "scripture",
+          title: currentSermon.passageTag || "Key Scripture",
+          content: "",
+          scriptureRef: currentSermon.passageTag || "",
+          collapsed: false,
+          locked: false,
+        },
+        {
+          id: `blk_${Date.now()}_1`,
+          type: "point",
+          title: "1. Main Point",
+          content: "",
+          collapsed: false,
+          locked: false,
+        },
+        {
+          id: `blk_${Date.now()}_2`,
+          type: "application",
+          title: "Closing Application",
+          content: "",
+          collapsed: false,
+          locked: false,
+        }
+      );
+    }
+
+    updateCurrentSermon({ blocks: parsedBlocks });
+    showToast(`Created ${parsedBlocks.length} modular sermon blocks`);
+  };
+
+  const syncBlocksToManuscript = () => {
+    const blocks = currentSermon.blocks || [];
+    if (blocks.length === 0) {
+      showToast("Add at least one block before sending to Manuscript.");
+      return;
+    }
+    const htmlParts: string[] = [];
+    for (const blk of blocks) {
+      const safeTitle = escapeHtmlText(
+        blk.title || BLOCK_TYPE_CONFIG[blk.type].label
+      );
+      const paragraphs = (blk.content || "")
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+
+      if (blk.type === "scripture") {
+        htmlParts.push(
+          `<blockquote class="scripture-quote">${
+            paragraphs.length > 0
+              ? paragraphs.map((p) => escapeHtmlText(p)).join("<br/>")
+              : safeTitle
+          }${
+            blk.scriptureRef
+              ? `<br/><strong>&mdash; ${escapeHtmlText(
+                  blk.scriptureRef
+                )}</strong>`
+              : ""
+          }</blockquote>`
+        );
+      } else if (blk.type === "quote") {
+        htmlParts.push(
+          `<blockquote>&ldquo;${
+            paragraphs.map((p) => escapeHtmlText(p)).join("<br/>") || safeTitle
+          }&rdquo;</blockquote>`
+        );
+      } else if (blk.type === "point") {
+        htmlParts.push(`<h2>${safeTitle}</h2>`);
+        for (const p of paragraphs) {
+          htmlParts.push(`<p>${escapeHtmlText(p)}</p>`);
+        }
+      } else {
+        const tagLabel = BLOCK_TYPE_CONFIG[blk.type].label.toUpperCase();
+        htmlParts.push(`<h3>[${tagLabel}] ${safeTitle}</h3>`);
+        for (const p of paragraphs) {
+          htmlParts.push(`<p>${escapeHtmlText(p)}</p>`);
+        }
+      }
+    }
+    const compiledHtml = htmlParts.join("\n");
+    updateCurrentSermon({ notes: compiledHtml });
+    setEditorViewMode("manuscript");
+    showToast(`Synced ${blocks.length} blocks into Manuscript`);
   };
 
   const execEditorFormat = (cmd: string, val?: string) => {
@@ -2077,17 +2511,33 @@ export default function App() {
   const wordCount = getWordCount();
   const estMinutes = Math.max(1, Math.round(wordCount / speakingPace));
 
-  // Preach Mode Stopwatch & Source Mode (Manuscript, Sermon Notes, Outline, Study Notes)
+  // Preach Mode Timer (Countdown + Stopwatch), Keep-Screen-Awake & Source Mode
   const [preachSeconds, setPreachSeconds] = useState<number>(0);
   const [isPreachTimerRunning, setIsPreachTimerRunning] =
     useState<boolean>(false);
+  const [preachTimerMode, setPreachTimerMode] = useState<
+    "countdown" | "stopwatch"
+  >("countdown");
+  const [preachTargetMinutes, setPreachTargetMinutes] = useState<number>(() => {
+    try {
+      const saved = Number(
+        localStorage.getItem("pulpitflow_preach_target_mins_v1")
+      );
+      if (saved >= 5 && saved <= 120) return saved;
+    } catch {}
+    return 30;
+  });
+  const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(true);
+  const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
+  const wakeLockSentinelRef = useRef<any>(null);
   const [preachFontSize, setPreachFontSize] = useState<number>(1.3);
-  type PreachSourceMode = "manuscript" | "notes" | "outline" | "study";
+  type PreachSourceMode = "manuscript" | "blocks" | "notes" | "outline" | "study";
   const [preachSource, setPreachSource] = useState<PreachSourceMode>(() => {
     try {
       const saved = localStorage.getItem("pulpitflow_preach_source_v1");
       if (
         saved === "manuscript" ||
+        saved === "blocks" ||
         saved === "notes" ||
         saved === "outline" ||
         saved === "study"
@@ -2106,6 +2556,9 @@ export default function App() {
     return false;
   });
   const [preachActivePointIdx, setPreachActivePointIdx] = useState<number>(0);
+  const [showPreachJumpDrawer, setShowPreachJumpDrawer] =
+    useState<boolean>(false);
+  const preachManuscriptRef = useRef<HTMLDivElement | null>(null);
   const [preachNotesSubView, setPreachNotesSubView] = useState<
     "organized" | "raw" | "both"
   >("both");
@@ -2113,6 +2566,7 @@ export default function App() {
   const changePreachSource = (nextSource: PreachSourceMode) => {
     setPreachSource(nextSource);
     setPreachActivePointIdx(0);
+    setShowPreachJumpDrawer(false);
     try {
       localStorage.setItem("pulpitflow_preach_source_v1", nextSource);
     } catch {}
@@ -2134,7 +2588,9 @@ export default function App() {
   const launchPreachMode = (explicitSource?: PreachSourceMode) => {
     const resolved: PreachSourceMode =
       explicitSource ||
-      (editorViewMode === "organizer"
+      (editorViewMode === "blocks"
+        ? "blocks"
+        : editorViewMode === "organizer"
         ? "notes"
         : editorViewMode === "outline"
         ? "outline"
@@ -2142,6 +2598,160 @@ export default function App() {
     changePreachSource(resolved);
     setShowPreachModal(true);
   };
+
+  const getPreachJumpSections = (): {
+    id: string;
+    label: string;
+    badge: string;
+  }[] => {
+    if (preachSource === "blocks") {
+      return (currentSermon.blocks || []).map((b, i) => ({
+        id: b.id || `blk-${i}`,
+        label: b.title || `${BLOCK_TYPE_CONFIG[b.type].label} ${i + 1}`,
+        badge: BLOCK_TYPE_CONFIG[b.type].label,
+      }));
+    }
+    if (preachSource === "notes") {
+      if (
+        Array.isArray(currentSermon.organizedSections) &&
+        currentSermon.organizedSections.length > 0
+      ) {
+        return currentSermon.organizedSections.map((s, i) => ({
+          id: s.id || `note-${i}`,
+          label: s.heading || `Section ${i + 1}`,
+          badge: s.category || "Note",
+        }));
+      }
+      return [];
+    }
+    if (preachSource === "outline") {
+      return (currentSermon.outline || []).map((o, i) => ({
+        id: `outline-${i}`,
+        label: o.name || `Movement ${i + 1}`,
+        badge: `${o.minutes || 0}m`,
+      }));
+    }
+    if (preachSource === "manuscript") {
+      try {
+        const doc = new DOMParser().parseFromString(
+          currentSermon.notes || "",
+          "text/html"
+        );
+        const headings = Array.from(doc.querySelectorAll("h1, h2, h3"));
+        if (headings.length > 0) {
+          return headings.map((h, i) => ({
+            id: `ms-h-${i}`,
+            label: (h.textContent || "").trim() || `Section ${i + 1}`,
+            badge: h.tagName.toUpperCase(),
+          }));
+        }
+        const paras = Array.from(doc.querySelectorAll("p, blockquote")).filter(
+          (p) => (p.textContent || "").trim().length > 0
+        );
+        return paras.slice(0, 20).map((p, i) => ({
+          id: `ms-p-${i}`,
+          label:
+            (p.textContent || "").trim().slice(0, 56) +
+            ((p.textContent || "").trim().length > 56 ? "…" : ""),
+          badge: p.tagName === "BLOCKQUOTE" ? "Quote" : `¶${i + 1}`,
+        }));
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  const jumpToPreachSection = (idx: number, total: number) => {
+    if (total <= 0) return;
+    const clamped = Math.max(0, Math.min(total - 1, idx));
+    setPreachActivePointIdx(clamped);
+    setShowPreachJumpDrawer(false);
+
+    if (preachSource === "manuscript" && preachManuscriptRef.current) {
+      const headings = preachManuscriptRef.current.querySelectorAll("h1, h2, h3");
+      const target =
+        headings.length > 0
+          ? headings[clamped]
+          : preachManuscriptRef.current.querySelectorAll("p, blockquote")[
+              clamped
+            ];
+      if (target && "scrollIntoView" in target) {
+        (target as HTMLElement).scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+      return;
+    }
+
+    const card = document.getElementById(`preach-section-${clamped}`);
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "pulpitflow_preach_target_mins_v1",
+        String(preachTargetMinutes)
+      );
+    } catch {}
+  }, [preachTargetMinutes]);
+
+  // Keep tablet screen awake while Preach Mode is open (Screen Wake Lock API)
+  useEffect(() => {
+    let cancelled = false;
+    const acquireWakeLock = async () => {
+      if (!showPreachModal || !keepScreenAwake) {
+        if (wakeLockSentinelRef.current) {
+          try {
+            await wakeLockSentinelRef.current.release();
+          } catch {}
+          wakeLockSentinelRef.current = null;
+        }
+        setWakeLockActive(false);
+        return;
+      }
+      const nav = navigator as any;
+      if (nav?.wakeLock?.request) {
+        try {
+          const sentinel = await nav.wakeLock.request("screen");
+          if (cancelled) {
+            await sentinel.release();
+            return;
+          }
+          wakeLockSentinelRef.current = sentinel;
+          setWakeLockActive(true);
+          sentinel.addEventListener?.("release", () => {
+            if (!cancelled) setWakeLockActive(false);
+          });
+        } catch {
+          setWakeLockActive(false);
+        }
+      }
+    };
+
+    acquireWakeLock();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        acquireWakeLock();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (wakeLockSentinelRef.current) {
+        wakeLockSentinelRef.current.release?.().catch?.(() => {});
+        wakeLockSentinelRef.current = null;
+      }
+      setWakeLockActive(false);
+    };
+  }, [showPreachModal, keepScreenAwake]);
 
   useEffect(() => {
     if (!isPreachTimerRunning) return;
@@ -2152,9 +2762,489 @@ export default function App() {
   }, [isPreachTimerRunning]);
 
   const formatTimer = (totalSec: number) => {
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    const abs = Math.abs(totalSec);
+    const mins = Math.floor(abs / 60);
+    const secs = abs % 60;
+    const prefix = totalSec < 0 ? "+" : "";
+    return `${prefix}${String(mins).padStart(2, "0")}:${String(secs).padStart(
+      2,
+      "0"
+    )}`;
+  };
+
+  const preachTargetTotalSeconds = Math.max(60, preachTargetMinutes * 60);
+  const preachRemainingSeconds = preachTargetTotalSeconds - preachSeconds;
+  const preachProgressPct = Math.min(
+    100,
+    Math.round((preachSeconds / preachTargetTotalSeconds) * 100)
+  );
+  const isPreachWarningZone =
+    preachTimerMode === "countdown" &&
+    preachRemainingSeconds <= 300 &&
+    preachRemainingSeconds > 60;
+  const isPreachUrgentZone =
+    preachTimerMode === "countdown" && preachRemainingSeconds <= 60;
+
+  // Persist Illustrations Vault & Preaching Calendar locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        ILLUSTRATIONS_STORAGE_KEY,
+        JSON.stringify(illustrations)
+      );
+    } catch {}
+  }, [illustrations]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        CALENDAR_STORAGE_KEY,
+        JSON.stringify(calendarEntries)
+      );
+    } catch {}
+  }, [calendarEntries]);
+
+  // Parallel Bible Translation Comparison Loader
+  useEffect(() => {
+    if (!parallelMode) return;
+    const targetVer =
+      parallelVersion === bibleVersion
+        ? bibleVersion === "KJV"
+          ? "WEB"
+          : "KJV"
+        : parallelVersion;
+    if (targetVer !== parallelVersion) {
+      setParallelVersion(targetVer);
+      return;
+    }
+
+    const cacheKey = `${bibleBook}|${bibleChapter}|${targetVer}`;
+    if (parallelCacheRef.current[cacheKey]) {
+      setParallelVerses(parallelCacheRef.current[cacheKey]);
+      return;
+    }
+
+    let active = true;
+    setIsLoadingParallel(true);
+    fetch(
+      `https://bible-api.com/${encodeURIComponent(
+        bibleBook
+      )}+${bibleChapter}?translation=${targetVer.toLowerCase()}`
+    )
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("fetch failed"))))
+      .then((data) => {
+        if (!active) return;
+        if (Array.isArray(data?.verses) && data.verses.length > 0) {
+          const loaded: VerseItem[] = data.verses.map((v: any) => ({
+            v: Number(v.verse),
+            text: String(v.text).trim(),
+          }));
+          parallelCacheRef.current[cacheKey] = loaded;
+          setParallelVerses(loaded);
+        } else {
+          setParallelVerses([]);
+        }
+      })
+      .catch(() => {
+        if (active) setParallelVerses([]);
+      })
+      .finally(() => {
+        if (active) setIsLoadingParallel(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [parallelMode, parallelVersion, bibleBook, bibleChapter, bibleVersion]);
+
+  // Cloud Sync Converters & Bi-directional Merge
+  const toSyncableSermon = (s: SermonDocument): SyncableSermon => ({
+    id: s.id,
+    title: s.title,
+    series: s.series,
+    date: s.date,
+    passageTag: s.passageTag,
+    homileticalMode: s.homileticalMode,
+    bigIdea: s.bigIdea,
+    notes: s.notes,
+    scratchpad: s.scratchpad,
+    rawNotes: s.rawNotes || "",
+    outline: s.outline || [],
+    organizedNotes: s.organizedSections || [],
+    topicalPassages: s.topicalRefs || [],
+    titleSuggestions: s.titleSuggestions || [],
+    blocks: s.blocks || [],
+    updatedAt: new Date().toISOString(),
+  });
+
+  const fromSyncableSermon = (s: SyncableSermon): SermonDocument => ({
+    id: s.id,
+    title: s.title,
+    series: s.series,
+    date: s.date,
+    passageTag: s.passageTag,
+    homileticalMode: s.homileticalMode,
+    bigIdea: s.bigIdea,
+    notes: s.notes,
+    scratchpad: s.scratchpad,
+    rawNotes: s.rawNotes || "",
+    outline: (s.outline || []).map((o) => ({
+      name: o.name,
+      minutes: o.minutes,
+      notes: o.notes,
+    })),
+    organizedSections: s.organizedNotes || [],
+    topicalRefs: s.topicalPassages || [],
+    titleSuggestions: s.titleSuggestions || [],
+    blocks: s.blocks || [],
+  });
+
+  const toSyncableBookmark = (b: BookmarkedVerse): SyncableBookmark => ({
+    id: b.id,
+    book: b.book,
+    chapter: b.chapter,
+    verseStart: b.verse,
+    verseEnd: b.verse,
+    version: b.version,
+    reference: `${b.book} ${b.chapter}:${b.verse}`,
+    excerpt: b.text,
+    note: b.note || "",
+    createdAt: b.createdAt,
+  });
+
+  const runFullCloudSync = async (userObj: User, quiet = false) => {
+    setIsCloudSyncing(true);
+    setCloudSyncError(null);
+    try {
+      const profile = await ensureUserProfile(userObj, preachTargetMinutes);
+      setCloudProfile(profile);
+      if (profile.defaultTargetMinutes >= 5) {
+        setPreachTargetMinutes(profile.defaultTargetMinutes);
+      }
+
+      const remote = await fetchAllCloudData(userObj.uid);
+
+      // Merge sermons (preserve both cloud and local-only items)
+      const remoteSermonIds = new Set(remote.sermons.map((s) => s.id));
+      const localOnlySermons = sermons.filter((s) => !remoteSermonIds.has(s.id));
+      for (const ls of localOnlySermons) {
+        await saveSermonToCloud(userObj.uid, toSyncableSermon(ls));
+      }
+      if (remote.sermons.length > 0) {
+        const mergedSermons = [
+          ...remote.sermons.map(fromSyncableSermon),
+          ...localOnlySermons,
+        ];
+        setSermons(mergedSermons);
+      }
+
+      // Merge bookmarks
+      const remoteBmIds = new Set(remote.bookmarks.map((b) => b.id));
+      const localOnlyBms = bookmarkedVerses.filter((b) => !remoteBmIds.has(b.id));
+      for (const lb of localOnlyBms) {
+        await saveBookmarkToCloud(userObj.uid, toSyncableBookmark(lb));
+      }
+      if (remote.bookmarks.length > 0) {
+        const remoteAsLocal: BookmarkedVerse[] = remote.bookmarks.map((b) => ({
+          id: b.id,
+          book: b.book,
+          chapter: b.chapter,
+          verse: b.verseStart,
+          version: b.version,
+          text: b.excerpt,
+          note: b.note || "",
+          createdAt: b.createdAt.slice(0, 10),
+        }));
+        setBookmarkedVerses([...remoteAsLocal, ...localOnlyBms]);
+      }
+
+      // Merge personal verse notes
+      const mergedVerseNotes: Record<string, string> = {
+        ...personalVerseNotes,
+        ...remote.verseNotes,
+      };
+      for (const [k, val] of Object.entries(personalVerseNotes)) {
+        if (!remote.verseNotes[k] && val.trim()) {
+          await saveVerseNoteToCloud(userObj.uid, k, val);
+        }
+      }
+      setPersonalVerseNotes(mergedVerseNotes);
+
+      // Merge illustrations
+      const remoteIllIds = new Set(remote.illustrations.map((i) => i.id));
+      const localOnlyIlls = illustrations.filter((i) => !remoteIllIds.has(i.id));
+      for (const li of localOnlyIlls) {
+        await saveIllustrationToCloud(userObj.uid, li);
+      }
+      if (remote.illustrations.length > 0) {
+        setIllustrations([...remote.illustrations, ...localOnlyIlls]);
+      }
+
+      // Merge preaching calendar
+      const remoteCalIds = new Set(remote.calendarEntries.map((c) => c.id));
+      const localOnlyCal = calendarEntries.filter((c) => !remoteCalIds.has(c.id));
+      for (const lc of localOnlyCal) {
+        await saveCalendarEntryToCloud(userObj.uid, lc);
+      }
+      if (remote.calendarEntries.length > 0) {
+        setCalendarEntries([...remote.calendarEntries, ...localOnlyCal]);
+      }
+
+      const nowStr = new Date().toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      setLastSyncedAt(nowStr);
+      if (!quiet) showToast("Cloud Sync complete across your workspace");
+    } catch (err: any) {
+      setCloudSyncError(err?.message || "Sync interrupted. Please try again.");
+    } finally {
+      setIsCloudSyncing(false);
+    }
+  };
+
+  // Auth listener (runs once on mount)
+  const initialSyncedUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setCloudUser(u);
+      setAuthReady(true);
+      if (u && initialSyncedUidRef.current !== u.uid) {
+        initialSyncedUidRef.current = u.uid;
+        runFullCloudSync(u, true);
+      }
+      if (!u) {
+        initialSyncedUidRef.current = null;
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Debounced auto-save for the active sermon when signed in (quota-safe 2s debounce)
+  const activeSermonSyncHashRef = useRef<string>("");
+  useEffect(() => {
+    if (!authReady || !cloudUser) return;
+    const snapshot = JSON.stringify(currentSermon);
+    if (snapshot === activeSermonSyncHashRef.current) return;
+    const timer = window.setTimeout(() => {
+      activeSermonSyncHashRef.current = snapshot;
+      saveSermonToCloud(cloudUser.uid, toSyncableSermon(currentSermon))
+        .then(() => {
+          setLastSyncedAt(
+            new Date().toLocaleTimeString([], {
+              hour: "numeric",
+              minute: "2-digit",
+            })
+          );
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [authReady, cloudUser, currentSermon]);
+
+  // Debounced auto-save for personal verse notes when signed in
+  const lastVerseNotesRef = useRef<Record<string, string>>(personalVerseNotes);
+  useEffect(() => {
+    if (!authReady || !cloudUser) {
+      lastVerseNotesRef.current = personalVerseNotes;
+      return;
+    }
+    const changedKeys = Object.keys({
+      ...lastVerseNotesRef.current,
+      ...personalVerseNotes,
+    }).filter(
+      (k) => (personalVerseNotes[k] || "") !== (lastVerseNotesRef.current[k] || "")
+    );
+    if (changedKeys.length === 0) return;
+    const timer = window.setTimeout(() => {
+      changedKeys.forEach((k) => {
+        saveVerseNoteToCloud(cloudUser.uid, k, personalVerseNotes[k] || "").catch(
+          () => {}
+        );
+      });
+      lastVerseNotesRef.current = personalVerseNotes;
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [authReady, cloudUser, personalVerseNotes]);
+
+  const handleGoogleSignIn = async () => {
+    setCloudSyncError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user) {
+        initialSyncedUidRef.current = cred.user.uid;
+        await runFullCloudSync(cred.user, false);
+      }
+    } catch (err: any) {
+      setCloudSyncError(
+        err?.message || "Sign-in was canceled or blocked by popup settings."
+      );
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setLastSyncedAt(null);
+      showToast("Signed out — your local notes remain saved on this device");
+    } catch {}
+  };
+
+  const handleSaveCloudProfile = async (nextProfile: CloudUserProfile) => {
+    setCloudProfile(nextProfile);
+    setPreachTargetMinutes(nextProfile.defaultTargetMinutes);
+    if (cloudUser) {
+      try {
+        await updateUserProfileInCloud(cloudUser.uid, nextProfile);
+        showToast("Saved synced preacher preferences");
+      } catch (err: any) {
+        setCloudSyncError(err?.message || "Could not update preferences");
+      }
+    }
+  };
+
+  // Illustration Vault Handlers
+  const handleSaveIllustration = (item: IllustrationItem) => {
+    setIllustrations((prev) => {
+      const exists = prev.some((i) => i.id === item.id);
+      return exists ? prev.map((i) => (i.id === item.id ? item : i)) : [item, ...prev];
+    });
+    if (cloudUser) {
+      saveIllustrationToCloud(cloudUser.uid, item).catch(() => {});
+    }
+    showToast(`Saved "${item.title}" to Illustration Vault`);
+  };
+
+  const handleDeleteIllustration = (id: string) => {
+    setIllustrations((prev) => prev.filter((i) => i.id !== id));
+    if (cloudUser) {
+      deleteIllustrationFromCloud(cloudUser.uid, id).catch(() => {});
+    }
+    showToast("Removed entry from Illustration Vault");
+  };
+
+  const handleInsertIllustrationIntoSermon = (item: IllustrationItem) => {
+    const safeHtml = `<blockquote class="illustration-box"><strong>${
+      item.category
+    }: ${item.title}${
+      item.source ? ` (${item.source})` : ""
+    }</strong><br/>${item.content.replace(/\n/g, "<br/>")}</blockquote><p></p>`;
+
+    if (editorViewMode === "manuscript" && editorRef.current) {
+      insertHtmlAtCursor(safeHtml);
+    } else {
+      isInternalEditorUpdate.current = false;
+      updateCurrentSermon({
+        notes: `${currentSermon.notes || ""}${safeHtml}`,
+      });
+      setEditorViewMode("manuscript");
+    }
+
+    const stamped: IllustrationItem = {
+      ...item,
+      usedIn: currentSermon.title || currentSermon.passageTag,
+      updatedAt: new Date().toISOString(),
+    };
+    setIllustrations((prev) => prev.map((i) => (i.id === item.id ? stamped : i)));
+    if (cloudUser) {
+      saveIllustrationToCloud(cloudUser.uid, stamped).catch(() => {});
+    }
+    setShowIllustrationVault(false);
+    showToast(`Inserted "${item.title}" into your sermon manuscript`);
+  };
+
+  // Preaching Calendar Handlers
+  const handleSaveCalendarEntry = (entry: CalendarEntryItem) => {
+    setCalendarEntries((prev) => {
+      const exists = prev.some((e) => e.id === entry.id);
+      return exists ? prev.map((e) => (e.id === entry.id ? entry : e)) : [...prev, entry];
+    });
+    if (cloudUser) {
+      saveCalendarEntryToCloud(cloudUser.uid, entry).catch(() => {});
+    }
+  };
+
+  const handleSaveMultipleCalendarEntries = (batch: CalendarEntryItem[]) => {
+    setCalendarEntries((prev) => [...prev, ...batch]);
+    if (cloudUser) {
+      batch.forEach((entry) => {
+        saveCalendarEntryToCloud(cloudUser.uid, entry).catch(() => {});
+      });
+    }
+    showToast(`Created ${batch.length}-week series on your Preaching Calendar`);
+  };
+
+  const handleDeleteCalendarEntry = (id: string) => {
+    setCalendarEntries((prev) => prev.filter((e) => e.id !== id));
+    if (cloudUser) {
+      deleteCalendarEntryFromCloud(cloudUser.uid, id).catch(() => {});
+    }
+    showToast("Removed date from Preaching Calendar");
+  };
+
+  const handleOpenOrCreateSermonFromCalendar = (entry: CalendarEntryItem) => {
+    const existing = sermons.find((s) => s.id === entry.linkedSermonId);
+    if (existing) {
+      setCurrentSermonId(existing.id);
+      setShowPreachingCalendar(false);
+      setEditorViewMode("manuscript");
+      showToast(`Opened "${existing.title}"`);
+      return;
+    }
+
+    const parsed = parseReferenceParts(entry.passage);
+    const targetBook = parsed?.book || bibleBook;
+    const targetChapter = parsed?.chapter || bibleChapter;
+    if (parsed) {
+      loadBiblePassage(
+        parsed.book,
+        parsed.chapter,
+        bibleVersion,
+        parsed.vStart,
+        parsed.vEnd
+      );
+    }
+
+    const pkg = buildSermonPackageFromPassage({
+      book: targetBook,
+      chapter: targetChapter,
+      version: bibleVersion,
+      verses: passageVerses,
+      mode: "expository",
+      verseStart: parsed?.vStart ?? null,
+      verseEnd: parsed?.vEnd ?? null,
+    });
+
+    const newDoc: SermonDocument = {
+      id: "sermon-" + Date.now(),
+      title: entry.title || pkg.title,
+      titleSuggestions: pkg.titleSuggestions,
+      series: entry.seriesName || "Sunday Series",
+      date: entry.date,
+      passageTag: entry.passage || pkg.passageTag,
+      homileticalMode: "expository",
+      topicalRefs: [entry.passage || pkg.passageTag],
+      bigIdea: pkg.bigIdea,
+      notes: pkg.notes,
+      outline: pkg.outline,
+      scratchpad: pkg.scratchpad,
+    };
+
+    setSermons((prev) => [newDoc, ...prev]);
+    setCurrentSermonId(newDoc.id);
+    const updatedEntry: CalendarEntryItem = {
+      ...entry,
+      linkedSermonId: newDoc.id,
+      status: entry.status === "planned" ? "drafting" : entry.status,
+      updatedAt: new Date().toISOString(),
+    };
+    handleSaveCalendarEntry(updatedEntry);
+    if (cloudUser) {
+      saveSermonToCloud(cloudUser.uid, toSyncableSermon(newDoc)).catch(() => {});
+    }
+    setShowPreachingCalendar(false);
+    setEditorViewMode("manuscript");
+    showToast(`Started drafting "${newDoc.title}" for ${entry.date}`);
   };
 
   // Live Voice Dictation & Audio Transcription Studio
@@ -2771,6 +3861,9 @@ ${transitionHtml}`;
     setSermons(remaining);
     if (currentSermonId === id) {
       setCurrentSermonId(remaining[0].id);
+    }
+    if (cloudUser) {
+      deleteSermonFromCloud(cloudUser.uid, id).catch(() => {});
     }
     showToast("Removed sermon from library");
   };
@@ -3391,7 +4484,45 @@ ${transitionHtml}`;
             )}
           </button>
 
-          {/* Consolidated Help, Guide & Export Menu */}
+          {/* Cloud Sync Status Button */}
+          <button
+            type="button"
+            onClick={() => setShowCloudSyncModal(true)}
+            aria-label={
+              cloudUser
+                ? "Cloud Sync active — open sync settings"
+                : "Sign in to sync across devices"
+            }
+            title={
+              cloudUser
+                ? `Cloud Sync active${lastSyncedAt ? ` (synced ${lastSyncedAt})` : ""}`
+                : "Sign in with Google to sync across laptop & tablet"
+            }
+            className={`relative p-2 rounded-lg border transition-colors ${
+              cloudUser
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                : "border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+            }`}
+          >
+            {cloudUser ? (
+              <Cloud className="w-4 h-4" />
+            ) : (
+              <CloudOff className="w-4 h-4" />
+            )}
+            {cloudUser && (
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+            )}
+          </button>
+
+          {/* Installable Tablet/Offline PWA Button (shows when installable or on iOS) */}
+          <PWAInstallButton
+            variant="header"
+            onInstalled={() =>
+              showToast("PulpitFlow installed for offline pulpit access!")
+            }
+          />
+
+          {/* Consolidated Help, Preacher Tools & Export Menu */}
           <div className="relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
@@ -3405,7 +4536,7 @@ ${transitionHtml}`;
                   ? "bg-amber-50 border-amber-300 text-amber-950 font-semibold"
                   : "border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
               }`}
-              title="Guide, Export, Audio Studio & Features"
+              title="Preacher Tools, Guide, Sync & Export"
             >
               <HelpCircle className="w-3.5 h-3.5 text-amber-800" />
               <span className="hidden sm:inline">Menu</span>
@@ -3413,8 +4544,96 @@ ${transitionHtml}`;
             </button>
 
             {showQuickJumpMenu && (
-              <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+              <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs max-h-[82vh] overflow-y-auto">
                 <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 border-b border-slate-100">
+                  Preacher Tools
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLibraryModal(true);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Search className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                    <span>Search Sermon Archive</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {sermons.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCloudSyncModal(true);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Cloud className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                    <span>Cloud Sync Across Devices</span>
+                  </span>
+                  {cloudUser && (
+                    <span className="text-[10px] font-semibold text-emerald-700">
+                      On
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowIllustrationVault(true);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Quote className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                    <span>Illustration &amp; Quote Vault</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {illustrations.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPreachingCalendar(true);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Calendar className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                    <span>Series &amp; Preaching Calendar</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {calendarEntries.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowHandoutGuide(true);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
+                >
+                  <Users className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Bulletin &amp; Small Group Guide</span>
+                </button>
+                <PWAInstallButton
+                  variant="menu"
+                  onInstalled={() =>
+                    showToast("PulpitFlow installed for offline pulpit access!")
+                  }
+                  onMenuAction={() => setShowQuickJumpMenu(false)}
+                />
+
+                <div className="px-3 py-1.5 mt-1 text-[11px] font-semibold text-slate-400 border-y border-slate-100">
                   Help &amp; Getting Started
                 </div>
                 <button
@@ -3726,26 +4945,59 @@ ${transitionHtml}`;
                   </button>
                 </div>
 
-                {/* Compact Translation Selector */}
-                <select
-                  value={bibleVersion}
-                  onChange={(e) =>
-                    loadBiblePassage(
-                      bibleBook,
-                      bibleChapter,
-                      e.target.value,
-                      verseStartFilter,
-                      verseEndFilter
-                    )
-                  }
-                  aria-label="Bible Translation Version"
-                  className="text-xs font-semibold bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-lg px-2 py-1.5 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-amber-700 shrink-0"
-                >
-                  <option value="WEB">WEB</option>
-                  <option value="KJV">KJV</option>
-                  <option value="ASV">ASV</option>
-                  <option value="BBE">BBE</option>
-                </select>
+                {/* Compact Translation Selector + Parallel Comparison Toggle */}
+                <div className="flex items-center gap-1 shrink-0">
+                  <select
+                    value={bibleVersion}
+                    onChange={(e) =>
+                      loadBiblePassage(
+                        bibleBook,
+                        bibleChapter,
+                        e.target.value,
+                        verseStartFilter,
+                        verseEndFilter
+                      )
+                    }
+                    aria-label="Bible Translation Version"
+                    className="text-xs font-semibold bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-lg px-2 py-1.5 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-amber-700 shrink-0"
+                  >
+                    <option value="WEB">WEB</option>
+                    <option value="KJV">KJV</option>
+                    <option value="ASV">ASV</option>
+                    <option value="BBE">BBE</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setParallelMode((v) => !v)}
+                    className={`px-2 py-1.5 text-xs font-semibold rounded-lg border flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      parallelMode
+                        ? "bg-amber-100 border-amber-300 text-amber-950"
+                        : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600"
+                    }`}
+                    title="Compare two Bible translations side-by-side"
+                  >
+                    <Columns className="w-3.5 h-3.5 text-amber-800" />
+                    <span className="hidden lg:inline">Compare</span>
+                  </button>
+
+                  {parallelMode && (
+                    <select
+                      value={parallelVersion}
+                      onChange={(e) => setParallelVersion(e.target.value)}
+                      aria-label="Second Parallel Bible Translation"
+                      className="text-xs font-semibold bg-amber-50 border border-amber-300 rounded-lg px-2 py-1.5 text-amber-950 focus:outline-none shrink-0"
+                    >
+                      {["WEB", "KJV", "ASV", "BBE"]
+                        .filter((ver) => ver !== bibleVersion)
+                        .map((ver) => (
+                          <option key={ver} value={ver}>
+                            vs {ver}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                </div>
               </div>
 
               {/* Right-Side Scripture Bar Actions (Clean & Uncrowded) */}
@@ -4683,11 +5935,34 @@ ${transitionHtml}`;
                               </button>
                             </div>
 
-                            <span
-                              className={`flex-1 leading-relaxed ${highlightClass}`}
-                            >
-                              {v.text}
-                            </span>
+                            {parallelMode ? (
+                              <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 leading-relaxed">
+                                <div className={highlightClass}>
+                                  <span className="inline-block font-sans text-[10px] font-bold uppercase tracking-wider text-amber-900 bg-amber-100/80 px-1.5 py-0.5 rounded mr-1.5 align-middle">
+                                    {bibleVersion}
+                                  </span>
+                                  <span>{v.text}</span>
+                                </div>
+                                <div className="md:border-l md:border-slate-200/80 md:pl-3 text-slate-700">
+                                  <span className="inline-block font-sans text-[10px] font-bold uppercase tracking-wider text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded mr-1.5 align-middle">
+                                    {parallelVersion}
+                                  </span>
+                                  <span>
+                                    {isLoadingParallel
+                                      ? "Loading..."
+                                      : parallelVerses.find(
+                                          (pv) => pv.v === v.v
+                                        )?.text || "—"}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <span
+                                className={`flex-1 leading-relaxed ${highlightClass}`}
+                              >
+                                {v.text}
+                              </span>
+                            )}
 
                             {/* Hover Action Bar */}
                             <div className="hidden group-hover:flex items-center gap-1 bg-white border border-slate-200 shadow-xs px-1.5 py-0.5 rounded-md text-[11px] font-sans flex-none z-10">
@@ -6130,14 +7405,14 @@ ${transitionHtml}`;
               </button>
             </div>
 
-            {/* Row 2: Strictly 3 Core Workspace Tabs (Left) + Voice & AI Assist Menus (Right) */}
+            {/* Row 2: Core Workspace Tabs (Left) + Voice & AI Assist Menus (Right) */}
             <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-slate-100">
-              {/* 3 Core Writing Modes: Manuscript | Notes | Outline */}
+              {/* Writing Modes: Manuscript | Blocks | Notes | Outline */}
               <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs font-medium border border-slate-200 shrink-0">
                 <button
                   type="button"
                   onClick={() => setEditorViewMode("manuscript")}
-                  className={`px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2.5 sm:px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
                     editorViewMode === "manuscript"
                       ? "bg-white shadow-xs text-amber-950 font-semibold"
                       : "text-slate-600 hover:text-slate-900"
@@ -6147,8 +7422,25 @@ ${transitionHtml}`;
                 </button>
                 <button
                   type="button"
+                  onClick={() => setEditorViewMode("blocks")}
+                  className={`px-2.5 sm:px-3 py-1 rounded-md transition-colors whitespace-nowrap flex items-center gap-1 ${
+                    editorViewMode === "blocks"
+                      ? "bg-white shadow-xs text-amber-950 font-semibold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                  title="Color-coded modular sermon blocks with drag, collapse & lock"
+                >
+                  <span>Blocks</span>
+                  {(currentSermon.blocks?.length || 0) > 0 && (
+                    <span className="text-[10px] font-mono text-amber-800">
+                      {currentSermon.blocks?.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEditorViewMode("organizer")}
-                  className={`px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2.5 sm:px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
                     editorViewMode === "organizer"
                       ? "bg-white shadow-xs text-amber-950 font-semibold"
                       : "text-slate-600 hover:text-slate-900"
@@ -6159,7 +7451,7 @@ ${transitionHtml}`;
                 <button
                   type="button"
                   onClick={() => setEditorViewMode("outline")}
-                  className={`px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2.5 sm:px-3 py-1 rounded-md transition-colors whitespace-nowrap ${
                     editorViewMode === "outline"
                       ? "bg-white shadow-xs text-amber-950 font-semibold"
                       : "text-slate-600 hover:text-slate-900"
@@ -6400,6 +7692,21 @@ ${transitionHtml}`;
                         </div>
                         <div className="text-[11px] text-slate-500">
                           Review transitions and readability from the pulpit
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAiMenu(false);
+                          setShowHandoutGuide(true);
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50/70 text-slate-800 border-t border-slate-100"
+                      >
+                        <div className="font-semibold text-slate-900">
+                          Bulletin Handout &amp; Small Group Guide
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Fill-in-the-blank Sunday notes &amp; discussion questions
                         </div>
                       </button>
                     </div>
@@ -6758,6 +8065,15 @@ ${transitionHtml}`;
                   title={`Insert Scripture Quote Block (${activeReferenceBadge})`}
                 >
                   <Quote className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowIllustrationVault(true)}
+                  className="px-2 py-1 rounded hover:bg-amber-100/70 text-amber-900 font-semibold flex items-center gap-1 text-[11px]"
+                  title="Open your Illustration & Quote Vault to insert saved stories or quotes"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Vault</span>
                 </button>
                 <button
                   type="button"
@@ -7212,6 +8528,47 @@ ${transitionHtml}`;
                   : "hidden"
               }
             >
+              {/* Instant Type-to-Insert Scripture Suggestion Chip */}
+              {detectedManuscriptRef && (
+                <div className="mb-3 px-3 py-2 rounded-xl border border-blue-200 bg-blue-50/90 flex items-center justify-between gap-2 flex-wrap shadow-2xs">
+                  <div className="flex items-center gap-2 text-xs text-blue-950">
+                    <BookOpen className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span>
+                      Scripture detected:{" "}
+                      <strong>{detectedManuscriptRef.canonicalRef}</strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isInsertingDetectedRef}
+                      onClick={handleInsertDetectedManuscriptRef}
+                      className="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+                    >
+                      {isInsertingDetectedRef ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Plus className="w-3 h-3" />
+                      )}
+                      <span>Insert {bibleVersion} Verse</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDismissedManuscriptRef(
+                          detectedManuscriptRef.canonicalRef
+                        );
+                        setDetectedManuscriptRef(null);
+                      }}
+                      className="p-1 rounded-lg text-blue-700 hover:bg-blue-100"
+                      title="Dismiss suggestion"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div
                 id="editor"
                 ref={editorRef}
@@ -7224,6 +8581,19 @@ ${transitionHtml}`;
                 spellCheck
               />
             </div>
+
+            {/* Color-Coded Modular Sermon Blocks View */}
+            {editorViewMode === "blocks" && (
+              <SermonBlocksEditor
+                blocks={currentSermon.blocks || []}
+                bibleVersion={bibleVersion}
+                onChangeBlocks={handleUpdateSermonBlocks}
+                onImportFromManuscript={importManuscriptToBlocks}
+                onSyncToManuscript={syncBlocksToManuscript}
+                onPreachBlocks={() => launchPreachMode("blocks")}
+                onNotify={showToast}
+              />
+            )}
 
             {/* Outline Builder & Time Budget View */}
             {editorViewMode === "outline" && (
@@ -7860,21 +9230,31 @@ ${transitionHtml}`;
                         How to Navigate &amp; Use PulpitFlow
                       </h2>
                       <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
-                        PulpitFlow is designed around a unified{" "}
-                        <strong>split-screen workflow</strong>: study Scripture,
-                        commentaries, and theological themes on the{" "}
-                        <strong>Left Pane</strong> while organizing notes,
-                        structuring outlines, and crafting your preaching
-                        manuscript on the <strong>Right Pane</strong>.
+                        PulpitFlow brings your entire sermon workflow into one
+                        calm <strong>split-screen workspace</strong>: study
+                        Scripture with parallel translations and commentaries on
+                        the <strong>Left Pane</strong>, draft in Manuscript,
+                        Color-Coded Blocks, Notes, or Outline on the{" "}
+                        <strong>Right Pane</strong>, and preach distraction-free
+                        online or offline.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditorViewMode("manuscript")}
-                      className="px-3 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold shadow-2xs transition-colors shrink-0"
-                    >
-                      Back to Manuscript
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setEditorViewMode("features")}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+                      >
+                        All Features
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditorViewMode("manuscript")}
+                        className="px-3 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold shadow-2xs transition-colors"
+                      >
+                        Back to Manuscript
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -7900,17 +9280,18 @@ ${transitionHtml}`;
                         </span>
                       </div>
                       <h4 className="text-sm font-semibold text-slate-900">
-                        Select Your Scripture &amp; Sync Sermon
+                        Select Scripture &amp; Compare Translations
                       </h4>
                       <p className="text-xs text-slate-600 leading-relaxed">
-                        Choose a <strong>Book, Chapter, and Verse range</strong>{" "}
-                        using the dropdowns or the visual{" "}
-                        <strong>Picker</strong> grid. Click{" "}
-                        <strong>Set as Sermon Text</strong> to automatically
-                        tailor your Title Ideas, Big Idea, Intro Illustration,
-                        and Manuscript to that exact passage.
+                        Pick any <strong>Book, Chapter, and Verse range</strong>{" "}
+                        via dropdowns or the visual <strong>Picker</strong> grid
+                        (with smooth verse scrolling). Toggle{" "}
+                        <strong>Compare</strong> to read two translations
+                        side-by-side, then click{" "}
+                        <strong>Set as Sermon Text</strong> to anchor your
+                        sermon to that passage.
                       </p>
-                      <div className="pt-1 flex items-center gap-2">
+                      <div className="pt-1 flex items-center gap-3 flex-wrap">
                         <button
                           type="button"
                           onClick={() => {
@@ -7920,6 +9301,16 @@ ${transitionHtml}`;
                           className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2"
                         >
                           Open Passage Grid Picker →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBibleTab("reader");
+                            setParallelMode((v) => !v);
+                          }}
+                          className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2"
+                        >
+                          Toggle Parallel Compare →
                         </button>
                       </div>
                     </div>
@@ -7934,15 +9325,15 @@ ${transitionHtml}`;
                         </span>
                       </div>
                       <h4 className="text-sm font-semibold text-slate-900">
-                        Highlight, Bookmark &amp; Research Exegesis
+                        Highlight, Attach Verse Notes &amp; Research
                       </h4>
                       <p className="text-xs text-slate-600 leading-relaxed">
-                        Click any verse to highlight it in{" "}
-                        <strong>Yellow, Green, or Blue</strong>, bookmark it for
-                        quick reference, run a Greek/Hebrew{" "}
-                        <strong>Word Study</strong>, read{" "}
-                        <strong>Commentaries</strong>, or run a{" "}
-                        <strong>Scripture Context Search</strong> by theme.
+                        Click any verse to highlight in{" "}
+                        <strong>Yellow, Green, or Blue</strong>, attach personal{" "}
+                        <strong>verse-by-verse study notes</strong>, bookmark it
+                        for future sermons, read <strong>Commentaries</strong>,
+                        or search related passages by theme in{" "}
+                        <strong>Exegesis</strong>.
                       </p>
                       <div className="pt-1 flex items-center gap-3 flex-wrap">
                         <button
@@ -7968,40 +9359,37 @@ ${transitionHtml}`;
                           STEP 03
                         </span>
                         <span className="text-[11px] text-slate-400 font-medium">
-                          Right Pane · Organizer &amp; Editor
+                          Right Pane · 4 Writing Modes
                         </span>
                       </div>
                       <h4 className="text-sm font-semibold text-slate-900">
-                        Organize Raw Notes &amp; Draft Manuscript
+                        Write in Manuscript, Blocks, Notes, or Outline
                       </h4>
                       <p className="text-xs text-slate-600 leading-relaxed">
-                        Brain-dump unstructured thoughts in{" "}
-                        <strong>Notes Organizer</strong> and let AI arrange them
-                        into logical preaching order, or write directly in the{" "}
-                        <strong>Manuscript</strong> editor with pulpits cues (
+                        Draft word-for-word in <strong>Manuscript</strong>{" "}
+                        (typing any Scripture reference like{" "}
                         <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
-                          [PAUSE]
-                        </code>
-                        ,{" "}
-                        <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
-                          [SLIDE]
-                        </code>
-                        ).
+                          John 3:16
+                        </code>{" "}
+                        offers 1-tap verse insertion), build drag-and-lock cards
+                        in <strong>Blocks</strong>, organize raw thoughts in{" "}
+                        <strong>Notes</strong>, or pace movements in{" "}
+                        <strong>Outline</strong>.
                       </p>
                       <div className="pt-1 flex items-center gap-3 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setEditorViewMode("blocks")}
+                          className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2"
+                        >
+                          Open Modular Blocks →
+                        </button>
                         <button
                           type="button"
                           onClick={() => setEditorViewMode("organizer")}
                           className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2"
                         >
-                          Try Notes Organizer →
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditorViewMode("outline")}
-                          className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2"
-                        >
-                          Open Outline View →
+                          Open Notes Organizer →
                         </button>
                       </div>
                     </div>
@@ -8012,25 +9400,36 @@ ${transitionHtml}`;
                           STEP 04
                         </span>
                         <span className="text-[11px] text-slate-400 font-medium">
-                          Top Bar · Delivery &amp; Export
+                          Top Bar · Delivery &amp; Handouts
                         </span>
                       </div>
                       <h4 className="text-sm font-semibold text-slate-900">
-                        Preach Mode Teleprompter &amp; Export
+                        Preach Confidently &amp; Share Handouts
                       </h4>
                       <p className="text-xs text-slate-600 leading-relaxed">
-                        Launch <strong>Preach Mode</strong> for a high-contrast,
-                        distraction-free pulpit teleprompter with a live timer,
-                        adjustable font size, and auto-scroll, or export your
-                        sermon to Markdown, Plain Text, or Print.
+                        Launch <strong>Preach Mode</strong> from your
+                        Manuscript, Blocks, Notes, Outline, or Study Notes with
+                        a <strong>Countdown Timer</strong>,{" "}
+                        <strong>Screen Wake Lock</strong>, side-by-side
+                        Scripture, and the bottom{" "}
+                        <strong>&ldquo;Up Next&rdquo; Jump Bar</strong>. Generate
+                        a congregation <strong>Bulletin &amp; Small Group Guide</strong>{" "}
+                        from <strong>Menu</strong>.
                       </p>
                       <div className="pt-1 flex items-center gap-3 flex-wrap">
                         <button
                           type="button"
-                          onClick={() => setShowPreachModal(true)}
+                          onClick={() => launchPreachMode()}
                           className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2"
                         >
                           Launch Preach Mode →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowHandoutGuide(true)}
+                          className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2"
+                        >
+                          Bulletin &amp; Small Group Guide →
                         </button>
                       </div>
                     </div>
@@ -8046,18 +9445,19 @@ ${transitionHtml}`;
                   <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-2xs">
                     <div className="p-4 flex items-start justify-between gap-4">
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-bold text-slate-900">
-                            Scripture Reader &amp; 3-Color Verse Highlighter
+                            Scripture Reader, Parallel Compare &amp; Verse Notes
                           </span>
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/60">
                             Tab 1
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Click any verse to select it. Use the{" "}
-                          <strong>Highlight toolbar</strong> or hover over a
-                          verse to highlight in{" "}
+                          Jump smoothly to any chapter or verse, toggle{" "}
+                          <strong>Compare</strong> to view two Bible
+                          translations side-by-side (WEB, KJV, ASV, BBE),
+                          highlight verses in{" "}
                           <span className="px-1.5 py-0.2 rounded bg-amber-200/80 text-amber-950 font-medium">
                             Yellow
                           </span>
@@ -8069,9 +9469,9 @@ ${transitionHtml}`;
                           <span className="px-1.5 py-0.2 rounded bg-sky-200/80 text-sky-950 font-medium">
                             Blue
                           </span>
-                          . Click <strong>Quote Verse into Sermon</strong> to
-                          insert a formatted block-quote directly at your cursor
-                          position in the manuscript.
+                          , add personal <strong>Verse Notes</strong>, or click{" "}
+                          <strong>Quote Verse into Sermon</strong> to insert a
+                          formatted block-quote at your cursor.
                         </p>
                       </div>
                       <button
@@ -8087,7 +9487,7 @@ ${transitionHtml}`;
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-bold text-slate-900">
-                            Bookmarks List (Saved in Browser Storage)
+                            Cloud-Synced Bookmarks List
                           </span>
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/60">
                             Tab 2
@@ -8096,12 +9496,9 @@ ${transitionHtml}`;
                         <p className="text-xs text-slate-600 leading-relaxed">
                           Click the <strong>Bookmark ribbon icon</strong> on any
                           verse in the reader to save it for quick reference.
-                          Your bookmarks persist automatically in{" "}
-                          <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
-                            localStorage
-                          </code>{" "}
-                          so you can jump back to any passage or quote it into
-                          future sermons.
+                          Bookmarks save locally automatically and sync across
+                          your devices whenever you sign in with{" "}
+                          <strong>Cloud Sync</strong>.
                         </p>
                       </div>
                       <button
@@ -8124,9 +9521,9 @@ ${transitionHtml}`;
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Automatically synthesizes concise scholarly commentary
-                          excerpts (Historical/Contextual, Lexical/Grammatical,
-                          and Patristic/Reformed) for your active passage. Click{" "}
+                          Synthesizes concise scholarly commentary excerpts
+                          (Historical/Contextual, Lexical/Grammatical, and
+                          Patristic/Reformed) for your active passage. Click{" "}
                           <strong>Save to Exegesis Scratchpad</strong> on any
                           card to capture the insight.
                         </p>
@@ -8180,10 +9577,10 @@ ${transitionHtml}`;
                           <em>&ldquo;suffering&rdquo;</em>,{" "}
                           <em>&ldquo;grace&rdquo;</em>,{" "}
                           <em>&ldquo;hope&rdquo;</em>) in{" "}
-                          <strong>Scripture Context Search</strong> to have
-                          Gemini suggest relevant Old &amp; New Testament
-                          passages and link them to your sermon, alongside your
-                          freeform exegetical scratchpad.
+                          <strong>Scripture Context Search</strong> to discover
+                          relevant Old &amp; New Testament passages and link
+                          them to your sermon, alongside your freeform exegetical
+                          scratchpad.
                         </p>
                       </div>
                       <button
@@ -8197,28 +9594,32 @@ ${transitionHtml}`;
                   </div>
                 </div>
 
-                {/* Section 3: Navigating the Right Pane (Sermon Studio & AI Homiletics) */}
+                {/* Section 3: Navigating the Right Pane (Sermon Studio, Blocks, Notes & Voice) */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    3. Right Pane Guide — Sermon Studio, AI Tools &amp; Audio
+                    3. Right Pane Guide — Manuscript, Blocks, Notes, AI &amp; Audio
                   </h3>
 
                   <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-2xs">
                     <div className="p-4 flex items-start justify-between gap-4">
                       <div className="space-y-1">
                         <span className="text-xs font-bold text-slate-900">
-                          Homiletical Approaches (Expository · Textual ·
-                          Topical)
+                          Manuscript Editor &amp; Instant Type-to-Insert Scripture
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Switch between <strong>Expository</strong>{" "}
-                          (verse-by-verse progression), <strong>Textual</strong>{" "}
-                          (centered on a specific phrase/clause pivot), and{" "}
-                          <strong>Topical</strong> (thematic synthesis with
-                          supporting scripture tags). Clicking{" "}
-                          <strong>Sync Sermon to [Passage]</strong> regenerates
-                          your title suggestions, Big Idea, intro illustration,
-                          and manuscript for that passage.
+                          As you type any Scripture reference (such as{" "}
+                          <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
+                            Psalm 121:1-2
+                          </code>{" "}
+                          or{" "}
+                          <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
+                            Rom 8:28
+                          </code>
+                          ), a 1-tap banner appears above the editor to insert
+                          the full verse quote in your active translation. You
+                          can also highlight text and click{" "}
+                          <strong>[READ ALOUD]</strong> to wrap key statements
+                          in a high-visibility pulpit callout block.
                         </p>
                       </div>
                       <button
@@ -8226,45 +9627,74 @@ ${transitionHtml}`;
                         onClick={() => setEditorViewMode("manuscript")}
                         className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 shrink-0"
                       >
-                        Go to Editor
+                        Go to Manuscript
                       </button>
                     </div>
 
                     <div className="p-4 flex items-start justify-between gap-4">
                       <div className="space-y-1">
                         <span className="text-xs font-bold text-slate-900">
-                          AI Homiletics Assistant Toolbar
+                          Color-Coded Modular Sermon Blocks (Drag, Collapse &amp; Lock)
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Inside the Manuscript toolbar, use{" "}
-                          <strong>AI Outline</strong> to build a 3-point
-                          expository structure, <strong>Word Study</strong> for
-                          Greek/Hebrew lexical analysis,{" "}
-                          <strong>Illustration</strong> for historical or modern
-                          analogies, and <strong>Polish Note</strong> to refine
-                          transitions for spoken cadence.
+                          Build sermons visually with color-coded cards for{" "}
+                          <strong>Main Point</strong>,{" "}
+                          <strong>Scripture</strong>, <strong>Story</strong>,{" "}
+                          <strong>Quote</strong>, <strong>Application</strong>,
+                          and <strong>Question</strong>. Drag-and-drop (or use
+                          touch Up/Down arrows) to reorder, collapse blocks to
+                          see the big picture, <strong>Lock</strong> blocks to
+                          prevent accidental edits on a tablet, pull from your
+                          Manuscript, or click <strong>Preach Blocks</strong>{" "}
+                          directly.
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setEditorViewMode("manuscript")}
+                        onClick={() => setEditorViewMode("blocks")}
                         className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 shrink-0"
                       >
-                        Use AI Toolbar
+                        Open Blocks
                       </button>
                     </div>
 
                     <div className="p-4 flex items-start justify-between gap-4">
                       <div className="space-y-1">
                         <span className="text-xs font-bold text-slate-900">
-                          Voice Dictation &amp; Audio Transcription Studio
+                          Sermon Notes Organizer &amp; Outline Time Budget
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Click <strong>Dictate</strong> in the toolbar for live
-                          microphone speech-to-text straight into your
-                          manuscript, or click{" "}
-                          <strong>Transcribe Studio</strong> to record a voice
-                          memo or upload an audio file for Gemini transcription.
+                          Paste rough study thoughts into <strong>Notes</strong>{" "}
+                          to organize them into preaching cards across 4
+                          homiletical frameworks—or use <strong>Outline</strong>{" "}
+                          to allocate target minutes per sermon movement. You
+                          can preach directly from either view inside Preach
+                          Mode.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditorViewMode("organizer")}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 shrink-0"
+                      >
+                        Open Notes
+                      </button>
+                    </div>
+
+                    <div className="p-4 flex items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="text-xs font-bold text-slate-900">
+                          AI Homiletics Assist, Text-to-Speech &amp; Voice Studio
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Open the <strong>AI Assist</strong> menu for 3-point
+                          outlines, Greek/Hebrew <strong>Word Study</strong>,{" "}
+                          <strong>Intro Illustrations</strong>, and{" "}
+                          <strong>Spoken Cadence Polish</strong>. Open the{" "}
+                          <strong>Voice</strong> menu to hear your manuscript
+                          read aloud (with long-sentence phrasing checks),
+                          dictate live via microphone, or transcribe recorded
+                          voice memos.
                         </p>
                       </div>
                       <button
@@ -8278,20 +9708,114 @@ ${transitionHtml}`;
                   </div>
                 </div>
 
-                {/* Section 4: Pro Tips & Pulpit Cues Reference */}
+                {/* Section 4: Preacher Tools, Archive Search, Sync & Offline Tablet App */}
+                <div className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    4. Preacher Tools, Archive Search, Cloud Sync &amp; Offline App
+                  </h3>
+
+                  <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-2xs">
+                    <div className="p-4 flex items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="text-xs font-bold text-slate-900">
+                          Search Across Your Entire Sermon Archive
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Open <strong>Search Sermon Archive</strong> from the
+                          top-left sermon selector or <strong>Menu</strong> to
+                          search titles, series, passages, Big Ideas,
+                          manuscripts, modular blocks, raw notes, and outlines
+                          with matched previews and 1-click Open or Preach.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowLibraryModal(true)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 shrink-0"
+                      >
+                        Search Archive
+                      </button>
+                    </div>
+
+                    <div className="p-4 flex items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="text-xs font-bold text-slate-900">
+                          Illustration Vault, Preaching Calendar &amp; Handout Guides
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Use <strong>Menu</strong> in the top bar to open your{" "}
+                          <strong>Illustration &amp; Quote Vault</strong>{" "}
+                          (store, tag, and 1-click insert reusable stories),{" "}
+                          <strong>Series &amp; Preaching Calendar</strong>{" "}
+                          (schedule upcoming Sundays and track{" "}
+                          <em>Planned → Drafting → Ready → Preached</em>), and{" "}
+                          <strong>Bulletin &amp; Small Group Guide</strong>{" "}
+                          (printable fill-in-the-blank listening notes and
+                          discussion questions).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowPreachingCalendar(true)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 shrink-0"
+                      >
+                        Open Calendar
+                      </button>
+                    </div>
+
+                    <div className="p-4 flex items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <span className="text-xs font-bold text-slate-900">
+                          Cloud Sync, Dark Mode &amp; Installable Offline Tablet App
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Click the <strong>Cloud icon</strong> to sign in with
+                          Google and sync sermons, blocks, bookmarks, verse
+                          notes, illustrations, and calendar dates across laptop
+                          and tablet. Use the <strong>Moon/Sun icon</strong> for
+                          Dark Background mode, <strong>Layout</strong> for
+                          Side-by-Side or Top/Bottom split, and{" "}
+                          <strong>Install App</strong> (in the header or Menu)
+                          to save PulpitFlow to your iPad or phone home screen
+                          for reliable offline Sunday preaching.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCloudSyncModal(true)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 shrink-0"
+                      >
+                        Cloud Sync
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 5: Quick Reference — Pulpit Cues, Preach Mode & Pacing */}
                 <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/80 space-y-2.5">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                    4. Quick Reference — Pulpit Cues &amp; Pacing Calculator
+                    5. Quick Reference — Pulpit Cues, Preach Mode &amp; Pacing
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-600">
                     <div className="p-3 rounded-lg bg-white border border-slate-200/80">
                       <div className="font-mono font-bold text-amber-900 mb-1">
-                        [PAUSE] · [SLIDE] · [RESPONSE]
+                        [PAUSE] · [SLIDE] · [READ ALOUD]
                       </div>
                       <p className="text-[11px] text-slate-500 leading-relaxed">
-                        Insert delivery cues from the editor toolbar. They stand
-                        out visually in Preach Mode so you never miss a slide
-                        change or dramatic pause.
+                        Insert delivery cues or wrap key sentences in{" "}
+                        <strong>[READ ALOUD]</strong> from the manuscript
+                        toolbar so they stand out crisply in Preach Mode.
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white border border-slate-200/80">
+                      <div className="font-mono font-bold text-amber-900 mb-1">
+                        &ldquo;Up Next&rdquo; Bar · Countdown · Wake Lock
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        In Preach Mode, use the bottom{" "}
+                        <strong>Up Next</strong> bar to peek ahead or jump
+                        between points, set a 15–60 min countdown timer, and
+                        keep your tablet awake automatically.
                       </p>
                     </div>
                     <div className="p-3 rounded-lg bg-white border border-slate-200/80">
@@ -8301,17 +9825,7 @@ ${transitionHtml}`;
                       <p className="text-[11px] text-slate-500 leading-relaxed">
                         Adjust your speaking pace in the bottom status bar to
                         see your real-time estimated preaching duration update
-                        as you type.
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-lg bg-white border border-slate-200/80">
-                      <div className="font-mono font-bold text-amber-900 mb-1">
-                        Sermon Series Switcher
-                      </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
-                        Use the top-left sermon selector dropdown to switch
-                        between sermons in your series or create a new sermon
-                        manuscript at any time.
+                        as you write.
                       </p>
                     </div>
                   </div>
@@ -8366,7 +9880,7 @@ ${transitionHtml}`;
                       1. Scripture Reader &amp; Exegesis Studio (Left Pane)
                     </h3>
                     <span className="text-[11px] text-amber-900 font-mono font-semibold">
-                      6 Features
+                      7 Features
                     </span>
                   </div>
 
@@ -8376,16 +9890,16 @@ ${transitionHtml}`;
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                             <Grid className="w-3.5 h-3.5 text-amber-800" />
-                            <span>Chapter &amp; Verse Range Picker</span>
+                            <span>Chapter &amp; Verse Picker + Smooth Scroll</span>
                           </span>
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                             66 Books
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Navigate any Book, Chapter, and exact Verse range
-                          using quick dropdowns or the 3-step visual grid
-                          selector, with one-click range isolation.
+                          Navigate any Book, Chapter, and exact Verse range with
+                          smooth animated scrolling, quick dropdowns, or the
+                          3-step visual grid selector.
                         </p>
                       </div>
                       <button
@@ -8404,8 +9918,37 @@ ${transitionHtml}`;
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <Columns className="w-3.5 h-3.5 text-amber-800" />
+                            <span>Parallel Bible Translation Comparison</span>
+                          </span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/70">
+                            Side-by-Side
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Toggle <strong>Compare</strong> in the Bible Reader to
+                          read two translations side-by-side (WEB, KJV, ASV,
+                          BBE) verse for verse as you study.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBibleTab("reader");
+                          setParallelMode(true);
+                        }}
+                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                      >
+                        Open Parallel Compare →
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                             <Highlighter className="w-3.5 h-3.5 text-amber-800" />
-                            <span>3-Color Verse Highlighter</span>
+                            <span>3-Color Highlighter &amp; Personal Verse Notes</span>
                           </span>
                           <div className="flex items-center gap-1">
                             <span className="w-2.5 h-2.5 rounded-full bg-amber-300 border border-amber-500" />
@@ -8415,9 +9958,9 @@ ${transitionHtml}`;
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
                           Highlight verses in <strong>Yellow</strong>,{" "}
-                          <strong>Green</strong>, or <strong>Blue</strong>{" "}
-                          directly inside the Bible Reader to color-code themes,
-                          gospel promises, and imperatives.
+                          <strong>Green</strong>, or <strong>Blue</strong> and
+                          attach personal verse-by-verse study notes that also
+                          appear in Preach Mode.
                         </p>
                       </div>
                       <button
@@ -8425,7 +9968,7 @@ ${transitionHtml}`;
                         onClick={() => setBibleTab("reader")}
                         className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
                       >
-                        Try Verse Highlighter in Reader →
+                        Try Highlighter &amp; Verse Notes →
                       </button>
                     </div>
 
@@ -8434,19 +9977,16 @@ ${transitionHtml}`;
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                             <Bookmark className="w-3.5 h-3.5 text-amber-800" />
-                            <span>Persistent Verse Bookmarks</span>
+                            <span>Cloud-Synced Verse Bookmarks</span>
                           </span>
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/70">
                             {bookmarkedVerses.length} Saved
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Bookmark key verses from any chapter for rapid
-                          reference. Stored automatically in{" "}
-                          <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
-                            localStorage
-                          </code>{" "}
-                          with a dedicated Bookmarks sidebar tab.
+                          Bookmark key verses from any chapter for rapid recall
+                          across sermons. Saved offline locally and synced when
+                          signed in.
                         </p>
                       </div>
                       <button
@@ -8466,14 +10006,13 @@ ${transitionHtml}`;
                             <span>Scholarly Commentaries Tab</span>
                           </span>
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-50 text-purple-900 border border-purple-200/70">
-                            AI Exegesis
+                            Exegesis
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Fetches concise Historical/Contextual,
-                          Lexical/Grammatical, and Patristic/Reformed scholarly
-                          commentary insights for your active passage and saves
-                          them to your Exegesis Scratchpad.
+                          Fetches Historical/Contextual, Lexical/Grammatical,
+                          and Patristic/Reformed commentary insights for your
+                          active passage and saves them to your Scratchpad.
                         </p>
                       </div>
                       <button
@@ -8490,82 +10029,117 @@ ${transitionHtml}`;
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                             <Search className="w-3.5 h-3.5 text-amber-800" />
-                            <span>Scripture Context Search</span>
-                          </span>
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-50 text-purple-900 border border-purple-200/70">
-                            Gemini Search
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          Type any theological theme or topic (e.g.,{" "}
-                          <em>&ldquo;suffering&rdquo;</em> or{" "}
-                          <em>&ldquo;grace&rdquo;</em>) in the Exegesis pane to
-                          discover and link supporting Old &amp; New Testament
-                          passages to your sermon.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setBibleTab("scratchpad")}
-                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
-                      >
-                        Open Scripture Context Search →
-                      </button>
-                    </div>
-
-                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                            <Link2 className="w-3.5 h-3.5 text-amber-800" />
-                            <span>Cross-References &amp; Theme Filters</span>
+                            <span>Scripture Context Search &amp; Cross-Refs</span>
                           </span>
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                             Canonical Links
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Explore curated canonical cross-references and filter
-                          verses by redemptive-historical themes (Grace,
-                          Covenant, Suffering, Kingdom, Spirit).
+                          Search any theological theme to discover supporting OT
+                          &amp; NT passages, and explore curated canonical
+                          cross-references and redemptive-historical filters.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setBibleTab("themes")}
-                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
-                      >
-                        Open Cross-References &amp; Themes →
-                      </button>
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setBibleTab("scratchpad")}
+                          className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                        >
+                          Context Search →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBibleTab("themes")}
+                          className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                        >
+                          Cross-Refs →
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Category 2: Sermon Manuscript & Homiletics Studio */}
+                {/* Category 2: Sermon Writing Modes & Homiletics Studio */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      2. Sermon Manuscript &amp; Homiletics Studio (Right Pane)
+                      2. Sermon Studio — 4 Writing Modes (Right Pane)
                     </h3>
                     <span className="text-[11px] text-amber-900 font-mono font-semibold">
-                      5 Features
+                      6 Features
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/30 shadow-2xs flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <Grid className="w-3.5 h-3.5 text-amber-800" />
+                            <span>Color-Coded Modular Sermon Blocks</span>
+                          </span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-950">
+                            Drag &amp; Lock
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Build sermons with color-coded blocks (Main Point,
+                          Scripture, Story, Quote, Application, Question). Drag
+                          or tap arrows to reorder, collapse, lock for tablet
+                          safety, sync with Manuscript, or preach directly.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditorViewMode("blocks")}
+                        className="text-xs font-semibold text-amber-900 hover:text-amber-950 text-left underline underline-offset-2"
+                      >
+                        Open Modular Blocks →
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/30 shadow-2xs flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+                            <span>Instant Type-to-Insert Scripture</span>
+                          </span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-100 text-blue-900">
+                            1-Tap Quote
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Type any verse reference (like{" "}
+                          <em>Psalm 121:1-2</em> or <em>Rom 8:28</em>) in your
+                          Manuscript or Blocks and click the instant suggestion
+                          chip to insert the full verse in your active
+                          translation.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditorViewMode("manuscript")}
+                        className="text-xs font-semibold text-blue-800 hover:text-blue-950 text-left underline underline-offset-2"
+                      >
+                        Try in Manuscript Editor →
+                      </button>
+                    </div>
+
                     <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
                       <div className="space-y-1.5">
                         <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                           <Wand2 className="w-3.5 h-3.5 text-amber-800" />
-                          <span>Scripture-Synced Sermon Package</span>
+                          <span>Scripture-Synced Manuscript &amp; [READ ALOUD]</span>
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Automatically grounds your{" "}
-                          <strong>Title Suggestions</strong>,{" "}
-                          <strong>Big Idea</strong>,{" "}
-                          <strong>Opening Intro Illustration</strong>, and{" "}
-                          <strong>Full Manuscript</strong> in the exact
-                          Scripture passage you select.
+                          Tailor Title Ideas, Big Idea, Intro Illustration, and
+                          Manuscript to your passage across Expository, Textual,
+                          or Topical modes—with <strong>[PAUSE]</strong>,{" "}
+                          <strong>[SLIDE]</strong>, and{" "}
+                          <strong>[READ ALOUD]</strong> pulpit blocks.
                         </p>
                       </div>
                       <button
@@ -8587,10 +10161,10 @@ ${transitionHtml}`;
                           <span>AI Sermon Notes Organizer</span>
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Type or paste unstructured sermon thoughts and let AI
-                          organize them into logical preaching order across 4
-                          homiletical frameworks (Expository, Law &amp; Gospel,
-                          Narrative, 3-Point).
+                          Paste unstructured sermon thoughts and arrange them
+                          into logical preaching cards across 4 frameworks
+                          (Expository, Law &amp; Gospel, Narrative, 3-Point)—or
+                          preach directly from your notes.
                         </p>
                       </div>
                       <button
@@ -8605,36 +10179,13 @@ ${transitionHtml}`;
                     <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
                       <div className="space-y-1.5">
                         <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                          <Columns className="w-3.5 h-3.5 text-amber-800" />
-                          <span>
-                            Expository, Textual &amp; Topical Homiletical Modes
-                          </span>
-                        </span>
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          Switch seamlessly between Verse-by-Verse Expository,
-                          Textual Pivot Clause, and Topical Multi-Reference
-                          modes with dedicated structure templates.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setEditorViewMode("manuscript")}
-                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
-                      >
-                        Switch Modes in Manuscript View →
-                      </button>
-                    </div>
-
-                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
-                      <div className="space-y-1.5">
-                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-amber-800" />
                           <span>Outline Builder &amp; Time Budget View</span>
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
                           Plan sermon movements, allocate minutes per section,
-                          and track total preaching time before stepping into
-                          the pulpit.
+                          and track total preaching duration before stepping
+                          into the pulpit.
                         </p>
                       </div>
                       <button
@@ -8643,6 +10194,27 @@ ${transitionHtml}`;
                         className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
                       >
                         Open Outline View →
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Moon className="w-3.5 h-3.5 text-amber-800" />
+                          <span>Dark Mode &amp; Flexible Split Layouts</span>
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Switch between Light and Dark backgrounds for evening
+                          study, and choose Bible-only, Write-only, Side-by-Side,
+                          or Top/Bottom split screens.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDarkMode((v) => !v)}
+                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                      >
+                        Toggle {darkMode ? "Light" : "Dark"} Background →
                       </button>
                     </div>
                   </div>
@@ -8670,14 +10242,14 @@ ${transitionHtml}`;
                             </span>
                           </span>
                           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950">
-                            Gemini TTS
+                            Audio Check
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
                           Listen to your drafted manuscript aloud with 5
                           pastoral voices and variable playback speeds. Flags
                           breathless 30+ word sentences and smooths awkward
-                          phrasing with AI.
+                          phrasing.
                         </p>
                       </div>
                       <button
@@ -8701,12 +10273,9 @@ ${transitionHtml}`;
                           </span>
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Dictate sermon paragraphs hands-free or record/upload
-                          voice memos for accurate pastoral transcription via{" "}
-                          <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
-                            gemini-3.5-transcribe
-                          </code>
-                          .
+                          Dictate sermon paragraphs hands-free straight into
+                          your manuscript or record/upload pastoral voice memos
+                          for accurate transcription.
                         </p>
                       </div>
                       <button
@@ -8771,34 +10340,37 @@ ${transitionHtml}`;
                   </div>
                 </div>
 
-                {/* Category 4: Pulpit Delivery, Series Library & Export */}
+                {/* Category 4: Pulpit Delivery, Ministry Tools, Sync & Offline App */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      4. Pulpit Delivery, Series Library &amp; Export
+                      4. Pulpit Delivery, Ministry Tools, Cloud Sync &amp; Offline App
                     </h3>
                     <span className="text-[11px] text-amber-900 font-mono font-semibold">
-                      3 Features
+                      7 Features
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/30 shadow-2xs flex flex-col justify-between space-y-3">
                       <div className="space-y-1.5">
                         <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                           <Play className="w-3.5 h-3.5 text-amber-800 fill-current" />
-                          <span>Preach Mode Teleprompter</span>
+                          <span>
+                            Preach Mode: 5 Sources, Countdown, Wake Lock &amp; Up Next Bar
+                          </span>
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Distraction-free dark pulpit view with live elapsed
-                          timer, adjustable typography, auto-scroll, and
-                          highlighted stage cues.
+                          Preach from <strong>Manuscript, Blocks, Notes, Outline, or Study Notes</strong>{" "}
+                          with side-by-side Scripture, a visual Countdown Timer,
+                          automatic Screen Wake Lock, and the calm bottom{" "}
+                          <strong>&ldquo;Up Next&rdquo; Peek-Ahead &amp; Jump Bar</strong>.
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setShowPreachModal(true)}
-                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                        onClick={() => launchPreachMode()}
+                        className="text-xs font-semibold text-amber-900 hover:text-amber-950 text-left underline underline-offset-2"
                       >
                         Launch Preach Mode →
                       </button>
@@ -8807,13 +10379,14 @@ ${transitionHtml}`;
                     <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
                       <div className="space-y-1.5">
                         <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5 text-amber-800" />
-                          <span>Sermon Series Library</span>
+                          <Search className="w-3.5 h-3.5 text-amber-800" />
+                          <span>Full Sermon Archive Search &amp; Library</span>
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Manage multiple sermons across preaching series,
-                          duplicate manuscripts, or start a fresh sermon from
-                          any Bible passage.
+                          Instantly search every sermon across titles, series,
+                          passages, Big Ideas, manuscripts, blocks, raw notes,
+                          and outlines with snippet previews and 1-click Open or
+                          Preach.
                         </p>
                       </div>
                       <button
@@ -8821,15 +10394,100 @@ ${transitionHtml}`;
                         onClick={() => setShowLibraryModal(true)}
                         className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
                       >
-                        Open Sermon Library →
+                        Search Sermon Archive →
                       </button>
                     </div>
 
                     <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
                       <div className="space-y-1.5">
                         <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Quote className="w-3.5 h-3.5 text-amber-800" />
+                          <span>Illustration &amp; Quote Vault</span>
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Save, tag, and filter reusable stories, quotes,
+                          history, personal moments, metaphors, and prayers—and
+                          insert them into your manuscript with one click.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowIllustrationVault(true)}
+                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                      >
+                        Open Illustration Vault ({illustrations.length}) →
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-amber-800" />
+                          <span>Series &amp; Preaching Calendar</span>
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Plan multi-week sermon series across Sunday dates,
+                          track readiness status, and open or start linked
+                          sermon manuscripts directly from the calendar.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowPreachingCalendar(true)}
+                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                      >
+                        Open Preaching Calendar ({calendarEntries.length}) →
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-amber-800" />
+                          <span>Bulletin Handout &amp; Small Group Guide</span>
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Auto-generate printable fill-in-the-blank listening
+                          notes for Sunday bulletins and 5–7 small group
+                          discussion questions straight from your sermon.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowHandoutGuide(true)}
+                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                      >
+                        Open Bulletin &amp; Small Group Guide →
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Cloud className="w-3.5 h-3.5 text-amber-800" />
+                          <span>Cloud Sync &amp; Installable Offline Tablet App</span>
+                        </span>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Sign in with Google to sync sermons, blocks,
+                          bookmarks, verse notes, illustrations, and calendar
+                          entries across devices, and install PulpitFlow as an
+                          offline-capable tablet app.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCloudSyncModal(true)}
+                        className="text-xs font-semibold text-amber-800 hover:text-amber-950 text-left underline underline-offset-2"
+                      >
+                        Open Cloud Sync Settings →
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between space-y-3 sm:col-span-2">
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                           <Download className="w-3.5 h-3.5 text-amber-800" />
-                          <span>Markdown, Clipboard &amp; Print Export</span>
+                          <span>Markdown, Plain Text &amp; Print Export</span>
                         </span>
                         <p className="text-xs text-slate-600 leading-relaxed">
                           Export your complete sermon manuscript, Big Idea, and
@@ -8837,7 +10495,8 @@ ${transitionHtml}`;
                           <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
                             .md
                           </code>
-                          ), Plain Text, or Print.
+                          ), Plain Text, Clipboard, or formatted Print at any
+                          time from <strong>Menu</strong>.
                         </p>
                       </div>
                       <button
@@ -8921,6 +10580,22 @@ ${transitionHtml}`;
       {/* ============================================== */}
       {showPreachModal && (
         <div className="fixed inset-0 z-50 bg-slate-950 text-slate-100 flex flex-col font-serif">
+          {/* Subtle Countdown Progress Line */}
+          {preachTimerMode === "countdown" && (
+            <div className="h-1 w-full bg-slate-800 flex-none">
+              <div
+                className={`h-full transition-all duration-500 ${
+                  isPreachUrgentZone
+                    ? "bg-rose-500"
+                    : isPreachWarningZone
+                    ? "bg-amber-400"
+                    : "bg-emerald-500"
+                }`}
+                style={{ width: `${preachProgressPct}%` }}
+              />
+            </div>
+          )}
+
           {/* Top Pulpit Control Header */}
           <div className="px-4 sm:px-6 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between flex-none font-sans gap-3 flex-wrap">
             <div className="min-w-0">
@@ -8931,6 +10606,8 @@ ${transitionHtml}`;
                 <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-semibold">
                   {preachSource === "manuscript"
                     ? "Preaching: Full Manuscript"
+                    : preachSource === "blocks"
+                    ? "Preaching: Modular Blocks"
                     : preachSource === "notes"
                     ? "Preaching: Sermon Notes"
                     : preachSource === "outline"
@@ -8955,7 +10632,7 @@ ${transitionHtml}`;
               </p>
             </div>
 
-            {/* Center: Preach Source Switcher (Manuscript | Sermon Notes | Outline | Study Notes) */}
+            {/* Center: Preach Source Switcher (Manuscript | Blocks | Sermon Notes | Outline | Study Notes) */}
             <div className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-slate-700 flex-wrap">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 hidden xl:inline">
                 Preach From:
@@ -8972,6 +10649,19 @@ ${transitionHtml}`;
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Manuscript</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => changePreachSource("blocks")}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  preachSource === "blocks"
+                    ? "bg-amber-500 text-slate-950 shadow-xs"
+                    : "text-slate-300 hover:text-white hover:bg-slate-700/70"
+                }`}
+                title="Preach from your color-coded Modular Sermon Blocks"
+              >
+                <Grid className="w-3.5 h-3.5" />
+                <span>Blocks</span>
               </button>
               <button
                 type="button"
@@ -9014,8 +10704,8 @@ ${transitionHtml}`;
               </button>
             </div>
 
-            {/* Right: Companion Scripture Toggle, Stopwatch, Font Size & Exit */}
-            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+            {/* Right: Companion Scripture Toggle, Keep Awake, Countdown/Stopwatch, Font Size & Exit */}
+            <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
               {/* Toggle Companion Scripture Pane inside Preach Mode */}
               <button
                 type="button"
@@ -9033,13 +10723,97 @@ ${transitionHtml}`;
                 </span>
               </button>
 
-              {/* Pulpit Stopwatch */}
-              <div className="flex items-center bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
-                <Clock className="w-4 h-4 text-amber-400 mr-2" />
-                <span className="font-mono text-base sm:text-lg font-bold text-amber-300 tabular-nums">
-                  {formatTimer(preachSeconds)}
+              {/* Keep Tablet Screen Awake (Wake Lock API) */}
+              <button
+                type="button"
+                onClick={() => setKeepScreenAwake((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  keepScreenAwake
+                    ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300"
+                    : "bg-slate-800 border-slate-700 text-slate-400 hover:text-white"
+                }`}
+                title={
+                  wakeLockActive
+                    ? "Screen Wake Lock active — your tablet will not dim or sleep"
+                    : "Keep screen awake while preaching"
+                }
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {keepScreenAwake ? "Awake On" : "Awake Off"}
                 </span>
-                <div className="flex items-center gap-1 ml-2.5">
+              </button>
+
+              {/* Pulpit Countdown & Stopwatch Controller */}
+              <div
+                className={`flex items-center px-2.5 py-1.5 rounded-xl border transition-colors ${
+                  isPreachUrgentZone
+                    ? "bg-rose-950/80 border-rose-500/70"
+                    : isPreachWarningZone
+                    ? "bg-amber-950/70 border-amber-400/70"
+                    : "bg-slate-800 border-slate-700"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreachTimerMode((m) =>
+                      m === "countdown" ? "stopwatch" : "countdown"
+                    )
+                  }
+                  className="mr-1.5 p-1 rounded hover:bg-slate-700/80 text-amber-400"
+                  title={
+                    preachTimerMode === "countdown"
+                      ? "Countdown mode (click to switch to Stopwatch)"
+                      : "Stopwatch mode (click to switch to Countdown)"
+                  }
+                >
+                  {preachTimerMode === "countdown" ? (
+                    <Timer className="w-4 h-4" />
+                  ) : (
+                    <Clock className="w-4 h-4" />
+                  )}
+                </button>
+
+                <span
+                  className={`font-mono text-base sm:text-lg font-bold tabular-nums ${
+                    isPreachUrgentZone
+                      ? "text-rose-300"
+                      : isPreachWarningZone
+                      ? "text-amber-300"
+                      : "text-amber-300"
+                  }`}
+                >
+                  {preachTimerMode === "countdown"
+                    ? formatTimer(preachRemainingSeconds)
+                    : formatTimer(preachSeconds)}
+                </span>
+
+                {preachTimerMode === "countdown" && (
+                  <select
+                    value={preachTargetMinutes}
+                    onChange={(e) =>
+                      setPreachTargetMinutes(Number(e.target.value))
+                    }
+                    aria-label="Target sermon length in minutes"
+                    className="ml-2 bg-slate-900/80 border border-slate-700 text-slate-200 text-[11px] font-mono rounded px-1.5 py-0.5 focus:outline-none"
+                    title="Target preaching duration"
+                  >
+                    {[15, 20, 25, 30, 35, 40, 45, 60].map((m) => (
+                      <option key={m} value={m}>
+                        {m}m
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {preachTimerMode === "countdown" && preachRemainingSeconds < 0 && (
+                  <span className="ml-1.5 text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                    OVER
+                  </span>
+                )}
+
+                <div className="flex items-center gap-1 ml-2">
                   <button
                     type="button"
                     onClick={() => setIsPreachTimerRunning((v) => !v)}
@@ -9187,14 +10961,110 @@ ${transitionHtml}`;
                 {/* ==================================================== */}
                 {preachSource === "manuscript" && (
                   <div
+                    ref={preachManuscriptRef}
                     style={{ fontSize: `${preachFontSize}rem` }}
-                    className="preach-dark-content leading-relaxed"
+                    className="preach-dark-content leading-relaxed pb-16"
                     dangerouslySetInnerHTML={{
                       __html:
                         currentSermon.notes ||
-                        "<p>No manuscript text drafted yet. Switch to <strong>Sermon Notes</strong> or <strong>Outline</strong> above to preach from your notes.</p>",
+                        "<p>No manuscript text drafted yet. Switch to <strong>Blocks</strong>, <strong>Sermon Notes</strong>, or <strong>Outline</strong> above to preach from your notes.</p>",
                     }}
                   />
+                )}
+
+                {/* ==================================================== */}
+                {/* SOURCE 1B: COLOR-CODED MODULAR SERMON BLOCKS         */}
+                {/* ==================================================== */}
+                {preachSource === "blocks" && (
+                  <div className="space-y-4 pb-16">
+                    {(currentSermon.blocks || []).length === 0 ? (
+                      <div className="p-8 rounded-2xl border border-slate-800 bg-slate-900/70 text-center space-y-3 font-sans">
+                        <p className="text-sm text-slate-300">
+                          No modular sermon blocks created for this message yet.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={importManuscriptToBlocks}
+                          className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+                        >
+                          Auto-Create Blocks from Manuscript
+                        </button>
+                      </div>
+                    ) : (
+                      (currentSermon.blocks || []).map((blk, idx) => {
+                        const isCurrent = idx === preachActivePointIdx;
+                        const isCompleted = idx < preachActivePointIdx;
+                        const stripeColor =
+                          blk.type === "scripture"
+                            ? "border-l-blue-400"
+                            : blk.type === "story"
+                            ? "border-l-emerald-400"
+                            : blk.type === "quote"
+                            ? "border-l-purple-400"
+                            : blk.type === "application"
+                            ? "border-l-rose-400"
+                            : blk.type === "question"
+                            ? "border-l-cyan-400"
+                            : "border-l-amber-400";
+                        return (
+                          <div
+                            id={`preach-section-${idx}`}
+                            key={blk.id || idx}
+                            onClick={() => setPreachActivePointIdx(idx)}
+                            style={{ fontSize: `${preachFontSize}rem` }}
+                            className={`p-6 rounded-2xl border border-l-8 ${stripeColor} transition-all cursor-pointer space-y-3 ${
+                              isCurrent
+                                ? "bg-slate-900/95 border-t-slate-700 border-r-slate-700 border-b-slate-700 shadow-xl ring-1 ring-amber-400/30"
+                                : isCompleted
+                                ? "bg-slate-900/40 border-t-slate-800/80 border-r-slate-800/80 border-b-slate-800/80 opacity-65 hover:opacity-95"
+                                : "bg-slate-900/65 border-t-slate-800 border-r-slate-800 border-b-slate-800 hover:border-slate-700"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 flex-wrap font-sans">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center ${
+                                    isCurrent
+                                      ? "bg-amber-400 text-slate-950"
+                                      : "bg-slate-800 text-slate-300"
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </span>
+                                <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-slate-700">
+                                  {BLOCK_TYPE_CONFIG[blk.type].label}
+                                </span>
+                                {blk.locked && (
+                                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                                )}
+                              </div>
+                              {blk.scriptureRef && (
+                                <span className="text-xs font-semibold text-blue-300">
+                                  {blk.scriptureRef}
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="font-display font-bold text-white leading-snug">
+                              {blk.title || BLOCK_TYPE_CONFIG[blk.type].label}
+                            </h3>
+
+                            {blk.content && (
+                              <div
+                                className={`leading-relaxed whitespace-pre-wrap ${
+                                  blk.type === "scripture" || blk.type === "quote"
+                                    ? "italic text-amber-100/95"
+                                    : "text-slate-100"
+                                }`}
+                              >
+                                {blk.content}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 )}
 
                 {/* ==================================================== */}
@@ -9338,6 +11208,7 @@ ${transitionHtml}`;
                           const isCompleted = idx < preachActivePointIdx;
                           return (
                             <div
+                              id={`preach-section-${idx}`}
                               key={sec.id || idx}
                               onClick={() => setPreachActivePointIdx(idx)}
                               style={{ fontSize: `${preachFontSize}rem` }}
@@ -9588,6 +11459,7 @@ ${transitionHtml}`;
 
                       return (
                         <div
+                          id={`preach-section-${idx}`}
                           key={idx}
                           onClick={() => setPreachActivePointIdx(idx)}
                           style={{ fontSize: `${preachFontSize}rem` }}
@@ -9746,117 +11618,183 @@ ${transitionHtml}`;
               </div>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* ============================================== */}
-      {/* MODAL: SERMON LIBRARY & ARCHIVES               */}
-      {/* ============================================== */}
-      {showLibraryModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShowLibraryModal(false)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="font-display text-lg font-bold text-slate-900">
-                  Sermon Library &amp; Archives
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Switch between manuscripts, duplicate templates, or start a
-                  new sermon from {activeReferenceBadge}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={createNewSermon}
-                  className="px-3 py-1.5 bg-amber-800 hover:bg-amber-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New from {activeReferenceBadge}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowLibraryModal(false)}
-                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
+          {/* Bottom "Up Next" Peek-Ahead & Quick Section Jump Bar */}
+          {(() => {
+            const jumpSections = getPreachJumpSections();
+            if (jumpSections.length === 0) return null;
+            const safeIdx = Math.max(
+              0,
+              Math.min(jumpSections.length - 1, preachActivePointIdx)
+            );
+            const currentItem = jumpSections[safeIdx];
+            const nextItem = jumpSections[safeIdx + 1] || null;
 
-            <div className="p-4 sm:p-5 overflow-y-auto divide-y divide-slate-100 flex-1">
-              {sermons.map((s) => {
-                const isCurrent = s.id === currentSermon.id;
-                return (
-                  <div
-                    key={s.id}
-                    className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-bold text-sm text-slate-900 truncate">
-                          {s.title || "Untitled Sermon"}
-                        </h4>
-                        {isCurrent && (
-                          <span className="text-[11px] font-semibold text-amber-800">
-                            · Active
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {s.passageTag || "No reference"} ·{" "}
-                        {s.series || "Standalone"} · {s.date || "No date"} ·{" "}
-                        <span className="capitalize">{s.homileticalMode}</span>
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {!isCurrent && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCurrentSermonId(s.id);
-                            setShowLibraryModal(false);
-                            if (s.passageTag) {
-                              parseAndLoadReference(s.passageTag, false);
-                            }
-                          }}
-                          className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-xs rounded-lg transition-colors"
-                        >
-                          Open
-                        </button>
-                      )}
+            return (
+              <div className="relative flex-none bg-slate-900 border-t border-slate-800 px-4 sm:px-6 py-2.5 font-sans">
+                {/* Expandable Quick Jump Drawer */}
+                {showPreachJumpDrawer && (
+                  <div className="absolute left-4 right-4 sm:left-6 sm:right-auto sm:w-[440px] bottom-full mb-2 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden z-20">
+                    <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                        Jump to Section ({jumpSections.length})
+                      </span>
                       <button
                         type="button"
-                        onClick={() => duplicateSermon(s)}
-                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800"
-                        title="Duplicate Sermon"
+                        onClick={() => setShowPreachJumpDrawer(false)}
+                        className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white"
                       >
-                        <Copy className="w-4 h-4" />
+                        <X className="w-4 h-4" />
                       </button>
-                      {sermons.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => deleteSermon(s.id)}
-                          className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600"
-                          title="Delete Sermon"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                    </div>
+                    <div className="max-h-64 overflow-y-auto divide-y divide-slate-800/80">
+                      {jumpSections.map((sec, i) => {
+                        const isCur = i === safeIdx;
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            onClick={() =>
+                              jumpToPreachSection(i, jumpSections.length)
+                            }
+                            className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-2 text-xs transition-colors ${
+                              isCur
+                                ? "bg-amber-500/20 text-amber-200 font-semibold"
+                                : "text-slate-200 hover:bg-slate-800/80"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-5 h-5 rounded font-mono text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                                  isCur
+                                    ? "bg-amber-400 text-slate-950"
+                                    : "bg-slate-800 text-slate-400"
+                                }`}
+                              >
+                                {i + 1}
+                              </span>
+                              <span className="truncate">{sec.label}</span>
+                            </span>
+                            <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">
+                              {sec.badge}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                )}
+
+                <div className="max-w-5xl mx-auto flex items-center justify-between gap-3 flex-wrap">
+                  {/* Left: Current section + Jump Drawer toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setShowPreachJumpDrawer((v) => !v)}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-left min-w-0 max-w-full sm:max-w-[38%] transition-colors"
+                    title="Open section jump list"
+                  >
+                    <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 shrink-0">
+                      {safeIdx + 1}/{jumpSections.length}
+                    </span>
+                    <span className="text-xs font-semibold text-white truncate">
+                      {currentItem.label}
+                    </span>
+                    <ChevronUp
+                      className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                        showPreachJumpDrawer ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {/* Center: Calm "Up Next" Peek-Ahead */}
+                  <div className="flex-1 min-w-[160px] flex items-center justify-center">
+                    {nextItem ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          jumpToPreachSection(safeIdx + 1, jumpSections.length)
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/30 text-xs flex items-center gap-2 max-w-full transition-colors"
+                        title="Jump straight to the next point"
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 shrink-0">
+                          Up Next:
+                        </span>
+                        <span className="text-amber-100 font-medium truncate">
+                          {nextItem.label}
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="text-xs text-emerald-300/90 font-medium">
+                        Final Section · Ready for Closing
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Right: Prev / Next Touch Controls */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={safeIdx <= 0}
+                      onClick={() =>
+                        jumpToPreachSection(safeIdx - 1, jumpSections.length)
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 text-xs font-semibold flex items-center gap-1 border border-slate-700"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Prev</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeIdx >= jumpSections.length - 1}
+                      onClick={() =>
+                        jumpToPreachSection(safeIdx + 1, jumpSections.length)
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-35 text-slate-950 text-xs font-bold flex items-center gap-1"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
+
+      {/* ============================================== */}
+      {/* MODAL: FULL SERMON ARCHIVE SEARCH & LIBRARY    */}
+      {/* ============================================== */}
+      <SermonArchiveSearchModal
+        isOpen={showLibraryModal}
+        onClose={() => setShowLibraryModal(false)}
+        sermons={sermons}
+        currentSermonId={currentSermon.id}
+        onSelectSermon={(id) => {
+          const found = sermons.find((s) => s.id === id);
+          setCurrentSermonId(id);
+          setShowLibraryModal(false);
+          if (found?.passageTag) {
+            parseAndLoadReference(found.passageTag, false);
+          }
+        }}
+        onPreachSermon={(id) => {
+          const found = sermons.find((s) => s.id === id);
+          setCurrentSermonId(id);
+          setShowLibraryModal(false);
+          if (found?.passageTag) {
+            parseAndLoadReference(found.passageTag, false);
+          }
+          setShowPreachModal(true);
+        }}
+        onCreateNewSermon={() => {
+          createNewSermon();
+          setShowLibraryModal(false);
+        }}
+        onDuplicateSermon={(s) => duplicateSermon(s)}
+        onDeleteSermon={(id) => deleteSermon(id)}
+      />
 
       {/* ============================================== */}
       {/* MODAL: AUDIO TRANSCRIPTION & VOICE STUDIO      */}
@@ -10155,6 +12093,72 @@ ${transitionHtml}`;
         </div>
       )}
 
+      {/* PREACHER TOOL MODALS: CLOUD SYNC, ILLUSTRATION VAULT, PREACHING CALENDAR & BULLETIN GUIDE */}
+      <CloudSyncModal
+        isOpen={showCloudSyncModal}
+        onClose={() => setShowCloudSyncModal(false)}
+        user={cloudUser}
+        authReady={authReady}
+        isSyncing={isCloudSyncing}
+        lastSyncedAt={lastSyncedAt}
+        syncError={cloudSyncError}
+        profile={cloudProfile}
+        counts={{
+          sermons: sermons.length,
+          bookmarks: bookmarkedVerses.length,
+          illustrations: illustrations.length,
+          calendarEntries: calendarEntries.length,
+        }}
+        onSignIn={handleGoogleSignIn}
+        onSignOut={handleGoogleSignOut}
+        onSyncNow={() => {
+          if (cloudUser) runFullCloudSync(cloudUser, false);
+        }}
+        onUpdateProfile={handleSaveCloudProfile}
+      />
+
+      <IllustrationVaultModal
+        isOpen={showIllustrationVault}
+        onClose={() => setShowIllustrationVault(false)}
+        illustrations={illustrations}
+        currentSermonTitle={currentSermon.title}
+        currentPassage={activeReferenceBadge}
+        onSaveIllustration={handleSaveIllustration}
+        onDeleteIllustration={handleDeleteIllustration}
+        onInsertIntoSermon={handleInsertIllustrationIntoSermon}
+      />
+
+      <PreachingCalendarModal
+        isOpen={showPreachingCalendar}
+        onClose={() => setShowPreachingCalendar(false)}
+        entries={calendarEntries}
+        sermons={sermons.map((s) => ({
+          id: s.id,
+          title: s.title,
+          passageTag: s.passageTag,
+        }))}
+        onSaveEntry={handleSaveCalendarEntry}
+        onSaveMultipleEntries={handleSaveMultipleCalendarEntries}
+        onDeleteEntry={handleDeleteCalendarEntry}
+        onOpenOrCreateSermon={handleOpenOrCreateSermonFromCalendar}
+      />
+
+      <HandoutGuideModal
+        isOpen={showHandoutGuide}
+        onClose={() => setShowHandoutGuide(false)}
+        sermonTitle={currentSermon.title}
+        passage={currentSermon.passageTag || activeReferenceBadge}
+        series={currentSermon.series}
+        date={currentSermon.date}
+        bigIdea={currentSermon.bigIdea}
+        manuscriptPlainText={(currentSermon.notes || "").replace(/<[^>]+>/g, " ")}
+        outlinePoints={(currentSermon.outline || []).map((o) => ({
+          name: o.name,
+          notes: o.notes,
+        }))}
+        onNotify={showToast}
+      />
+
       {/* PRINT CONTAINER */}
       <div id="printArea" className="hidden p-8 font-serif text-slate-900">
         <div className="border-b-2 border-slate-800 pb-4 mb-6">
@@ -10176,6 +12180,9 @@ ${transitionHtml}`;
           dangerouslySetInnerHTML={{ __html: currentSermon.notes }}
         />
       </div>
+
+      {/* OFFLINE STATUS BANNER */}
+      <OfflineIndicator />
 
       {/* TOAST BANNER */}
       {toastMessage && (

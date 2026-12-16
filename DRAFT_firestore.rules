@@ -1,0 +1,328 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Reusable Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'churchName', 'defaultTargetMinutes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'churchName', 'defaultTargetMinutes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.churchName is string && data.churchName.size() <= 160
+        && data.defaultTargetMinutes is int && data.defaultTargetMinutes >= 5 && data.defaultTargetMinutes <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSermon(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'series', 'date', 'passageTag', 'homileticalMode',
+          'bigIdea', 'notes', 'scratchpad', 'rawNotes', 'outline',
+          'organizedNotes', 'topicalPassages', 'titleSuggestions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'series', 'date', 'passageTag', 'homileticalMode',
+          'bigIdea', 'notes', 'scratchpad', 'rawNotes', 'outline',
+          'organizedNotes', 'topicalPassages', 'titleSuggestions', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() <= 200
+        && data.series is string && data.series.size() <= 160
+        && data.date is string && data.date.size() <= 32
+        && data.passageTag is string && data.passageTag.size() <= 120
+        && data.homileticalMode is string && data.homileticalMode.size() <= 20
+        && data.homileticalMode in ['expository', 'textual', 'topical']
+        && data.bigIdea is string && data.bigIdea.size() <= 1000
+        && data.notes is string && data.notes.size() <= 200000
+        && data.scratchpad is string && data.scratchpad.size() <= 40000
+        && data.rawNotes is string && data.rawNotes.size() <= 80000
+        && data.outline is list && data.outline.size() <= 30
+        && (data.outline.size() == 0 || data.outline[0] is map)
+        && data.organizedNotes is list && data.organizedNotes.size() <= 30
+        && (data.organizedNotes.size() == 0 || data.organizedNotes[0] is map)
+        && data.topicalPassages is list && data.topicalPassages.size() <= 30
+        && (data.topicalPassages.size() == 0 || data.topicalPassages[0] is string)
+        && data.titleSuggestions is list && data.titleSuggestions.size() <= 15
+        && (data.titleSuggestions.size() == 0 || data.titleSuggestions[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data) {
+      return data.keys().hasAll([
+          'ownerId', 'book', 'chapter', 'verseStart', 'verseEnd',
+          'version', 'reference', 'excerpt', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'book', 'chapter', 'verseStart', 'verseEnd',
+          'version', 'reference', 'excerpt', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.book is string && data.book.size() >= 1 && data.book.size() <= 60
+        && data.chapter is int && data.chapter >= 1 && data.chapter <= 150
+        && data.verseStart is int && data.verseStart >= 1 && data.verseStart <= 200
+        && data.verseEnd is int && data.verseEnd >= 1 && data.verseEnd <= 200
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 20
+        && data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 100
+        && data.excerpt is string && data.excerpt.size() <= 2000
+        && data.note is string && data.note.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVerseNote(data) {
+      return data.keys().hasAll(['ownerId', 'verseKey', 'content', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'verseKey', 'content', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.verseKey is string && data.verseKey.size() >= 1 && data.verseKey.size() <= 120
+        && data.content is string && data.content.size() <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIllustration(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'content', 'source',
+          'scriptureRef', 'tags', 'usedIn', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'content', 'source',
+          'scriptureRef', 'tags', 'usedIn', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category is string && data.category.size() <= 24
+        && data.category in ['Story', 'Quote', 'History', 'Personal', 'Metaphor', 'Prayer']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 12000
+        && data.source is string && data.source.size() <= 200
+        && data.scriptureRef is string && data.scriptureRef.size() <= 120
+        && data.tags is list && data.tags.size() <= 10
+        && (data.tags.size() == 0 || data.tags[0] is string)
+        && data.usedIn is string && data.usedIn.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'seriesName', 'weekNumber', 'title',
+          'passage', 'status', 'linkedSermonId', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'seriesName', 'weekNumber', 'title',
+          'passage', 'status', 'linkedSermonId', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.seriesName is string && data.seriesName.size() <= 160
+        && data.weekNumber is int && data.weekNumber >= 0 && data.weekNumber <= 52
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.passage is string && data.passage.size() <= 120
+        && data.status is string && data.status.size() <= 20
+        && data.status in ['planned', 'drafting', 'ready', 'preached']
+        && data.linkedSermonId is string && data.linkedSermonId.size() <= 128
+        && data.notes is string && data.notes.size() <= 3000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // User Profile & Private Synced Workspace Collections
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'churchName', 'defaultTargetMinutes', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+      // Synced Sermon Library
+      match /sermons/{sermonId} {
+        allow get: if isOwner(userId) && isValidId(sermonId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(sermonId)
+          && isValidSermon(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(sermonId)
+          && isValidSermon(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'series', 'date', 'passageTag', 'homileticalMode',
+            'bigIdea', 'notes', 'scratchpad', 'rawNotes', 'outline',
+            'organizedNotes', 'topicalPassages', 'titleSuggestions', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(sermonId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Synced Scripture Bookmarks
+      match /bookmarks/{bookmarkId} {
+        allow get: if isOwner(userId) && isValidId(bookmarkId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(bookmarkId)
+          && isValidBookmark(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(bookmarkId)
+          && isValidBookmark(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'book', 'chapter', 'verseStart', 'verseEnd',
+            'version', 'reference', 'excerpt', 'note', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(bookmarkId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Synced Personal Verse Study Notes
+      match /verseNotes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(noteId)
+          && isValidVerseNote(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(noteId)
+          && isValidVerseNote(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'verseKey', 'content', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(noteId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Personal Illustration & Quote Vault
+      match /illustrations/{illustrationId} {
+        allow get: if isOwner(userId) && isValidId(illustrationId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(illustrationId)
+          && isValidIllustration(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(illustrationId)
+          && isValidIllustration(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'content', 'source',
+            'scriptureRef', 'tags', 'usedIn', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(illustrationId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Sermon Series & Preaching Calendar
+      match /calendarEntries/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(entryId)
+          && isValidCalendarEntry(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(entryId)
+          && isValidCalendarEntry(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && (
+            // Action 1: Edit planned/drafting/ready schedule entry
+            (existing().status != 'preached' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'seriesName', 'weekNumber', 'title',
+              'passage', 'status', 'linkedSermonId', 'notes', 'updatedAt'
+            ])) ||
+            // Action 2: Post-sermon reflection notes on a terminal 'preached' entry (status & date locked)
+            (existing().status == 'preached' && incoming().status == 'preached' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'notes', 'linkedSermonId', 'updatedAt'
+            ]))
+          );
+        allow delete: if isOwner(userId) && isValidId(entryId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

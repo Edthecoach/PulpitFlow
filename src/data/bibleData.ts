@@ -1,3 +1,5 @@
+import type { SermonBlock } from "../types/preacherTools";
+
 export interface VerseItem {
   v: number;
   text: string;
@@ -68,6 +70,7 @@ export interface SermonDocument {
   scratchpad: string;
   rawNotes?: string;
   organizedSections?: OrganizedNoteSection[];
+  blocks?: SermonBlock[];
 }
 
 export const BIBLE_BOOK_CHAPTERS: Record<string, number> = {
