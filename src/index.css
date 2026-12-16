@@ -636,15 +636,28 @@
   body * {
     visibility: hidden;
   }
-  #printArea,
-  #printArea * {
+  body:not(.printing-sop) #printArea,
+  body:not(.printing-sop) #printArea * {
     visibility: visible;
   }
-  #printArea {
+  body:not(.printing-sop) #printArea {
     display: block !important;
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
+  }
+  body.printing-sop #sopPrintArea,
+  body.printing-sop #sopPrintArea * {
+    visibility: visible;
+  }
+  body.printing-sop #sopPrintArea {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: #ffffff;
+    color: #0f172a;
   }
 }
