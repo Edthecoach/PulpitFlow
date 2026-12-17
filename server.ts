@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import express from "express";
+import { createServer as createHttpServer } from "http";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
@@ -23,6 +24,7 @@ function getAiClient(): GoogleGenAI {
 
 async function startServer() {
   const app = express();
+  const httpServer = createHttpServer(app);
   const PORT = 3000;
 
   app.use(express.json({ limit: "25mb" }));
@@ -908,8 +910,14 @@ ${String(manuscriptText || "").slice(0, 6000)}`;
 
   // Vite middleware for development or static serving for production
   if (process.env.NODE_ENV !== "production") {
+    const hmrDisabled = process.env.DISABLE_HMR === "true";
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: !hmrDisabled,
+        ws: { server: httpServer },
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -921,7 +929,7 @@ ${String(manuscriptText || "").slice(0, 6000)}`;
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`PulpitFlow server running on http://localhost:${PORT}`);
   });
 }
