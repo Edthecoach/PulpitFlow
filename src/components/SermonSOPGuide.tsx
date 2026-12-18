@@ -79,15 +79,15 @@ const SOP_MODULES: SOPModule[] = [
       },
       {
         id: "sop1-4",
-        action: "Highlight verses & attach Personal Verse Notes",
+        action: "Explore Book Intro, Verse Notes & Key Bible Word Lookup",
         detail:
-          "Click any verse to highlight it in Yellow, Green, or Blue, bookmark it for future recall, or save a personal Verse Note that also surfaces inside Preach Mode.",
+          "Click Book Intro beside any chapter header for author, setting, big picture, and Christ connection. Tap any verse number to switch between Plain & Clear or Deep Exegesis, tap highlighted Key Words for plain-English & Hebrew/Greek definitions, highlight verses, or save personal Verse Notes.",
       },
       {
         id: "sop1-5",
-        action: "Gather Commentaries, Cross-References & Context Search",
+        action: "Use Commentaries, Study Guides (SOAP / OIA / Lectio) & Reading Plans",
         detail:
-          "Switch through the Commentaries, Cross-Refs, and Exegesis tabs to save historical/lexical insights and find supporting Old & New Testament passages by theme.",
+          "Toggle Plain & Clear vs. Deep Exegesis inside Commentaries, insert 1-click SOAP, Inductive OIA, or Lectio Divina prompts inside the Scratchpad, and track starter plans (Gospel of John, Foundations, Psalms) or any of the 66 books under Bookmarks → Reading & Study Plans.",
       },
     ],
     proTip:
@@ -430,7 +430,7 @@ export function buildNotebookLMSOPMarkdown(): string {
     "---",
     "",
     "## Workspace Overview at a Glance",
-    "- **Left Pane (Scripture & Exegesis Studio):** 66-book Bible Reader with smooth scrolling, Parallel Translation Comparison (WEB, KJV, ASV, BBE), 3-color Verse Highlighter, Personal Verse-by-Verse Study Notes, Cloud-Synced Bookmarks, Scholarly Commentaries, Cross-References & Redemptive Themes, and Exegesis Scratchpad with Scripture Context Search.",
+    "- **Left Pane (Scripture & Study Studio):** 66-book Bible Reader with collapsible Book Intro cards, Plain & Clear ↔ Deep Exegesis toggle, One-Tap Key Word & Greek/Hebrew Lookup, Parallel Translation Comparison (WEB, KJV, ASV, BBE), 3-color Verse Highlighter, Personal Verse Notes, Bookmarks & Reading/Book-Study Plans, Commentaries, Cross-References, and Scratchpad with 1-click SOAP / Inductive OIA / Lectio Divina study guides.",
     "- **Right Pane (Sermon Studio — 4 Writing Modes):** Full Manuscript Editor (with Instant Type-to-Insert Scripture and `[PAUSE]`, `[SLIDE]`, `[RESPONSE]`, `[READ ALOUD]` cues), Color-Coded Modular Sermon Blocks (Drag, Collapse & Lock), AI Sermon Notes Organizer, and Outline Builder with Time Budget.",
     "- **Top Bar & Menu Tools:** Sermon Switcher (with Pastoral Templates & 1-Click Duplicate), Full Sermon Archive Search, Illustration & Quote Vault, Series & Preaching Calendar, Bulletin Handout & Small Group Guide, Cloud Sync Across Devices, Dark Background Mode, Flexible Split Layouts, and Installable Offline Tablet App (PWA).",
     "- **Preach Mode (Pulpit Delivery):** Distraction-free preaching from 5 sources (Manuscript, Blocks, Sermon Notes, Outline, or Study Notes) with optional Side-by-Side Scripture, Countdown Timer & Stopwatch, Screen Wake Lock, and the calm bottom 'Up Next' Peek-Ahead & Quick Jump Bar.",

@@ -102,6 +102,17 @@ import {
 import { SermonSOPGuide } from "./components/SermonSOPGuide";
 import { AppBenefitsView } from "./components/AppBenefitsView";
 import { NewSermonTemplateModal } from "./components/NewSermonTemplateModal";
+import { BookOverviewCard } from "./components/BookOverviewCard";
+import { StudyPlansPanel } from "./components/StudyPlansPanel";
+import { VerseWordLookupStrip } from "./components/VerseWordLookupStrip";
+import {
+  buildPlainCommentariesForPassage,
+  buildPlainVerseSummary,
+  buildStudyFrameworkTemplate,
+  STUDY_FRAMEWORKS,
+  StudyDepthMode,
+  StudyFrameworkId,
+} from "./data/bibleStudyCompanion";
 import {
   buildSermonFromTemplate,
   duplicateSermonDocument,
@@ -632,6 +643,25 @@ export default function App() {
     "reader" | "bookmarks" | "commentaries" | "themes" | "scratchpad"
   >("reader");
 
+  // Uncluttered Study Companion Controls (Plain & Clear vs Deep Exegesis, Book Intro, Study Plans)
+  const [studyDepth, setStudyDepth] = useState<StudyDepthMode>(() => {
+    try {
+      const saved = localStorage.getItem("pulpitflow_study_depth_v1");
+      if (saved === "plain" || saved === "deep") return saved;
+    } catch {}
+    return "deep";
+  });
+  const [showBookOverview, setShowBookOverview] = useState<boolean>(false);
+  const [bookmarksSubTab, setBookmarksSubTab] = useState<"bookmarks" | "plans">(
+    "bookmarks"
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("pulpitflow_study_depth_v1", studyDepth);
+    } catch {}
+  }, [studyDepth]);
+
   // Scripture Reader Font Size State (14px to 28px, default 18px for tablet readability)
   const [bibleFontSize, setBibleFontSize] = useState<number>(() => {
     try {
@@ -859,15 +889,24 @@ export default function App() {
     });
   };
 
-  // Sync baseline scholarly commentaries whenever the active Scripture passage or verse range changes
+  // Sync baseline commentaries whenever the active Scripture passage, verse range, or study depth changes
   useEffect(() => {
-    const localExcerpts = buildScholarlyCommentariesForPassage({
-      book: bibleBook,
-      chapter: bibleChapter,
-      verseStart: verseStartFilter,
-      verseEnd: verseEndFilter,
-      verses: passageVerses,
-    });
+    const localExcerpts =
+      studyDepth === "plain"
+        ? buildPlainCommentariesForPassage({
+            book: bibleBook,
+            chapter: bibleChapter,
+            verseStart: verseStartFilter,
+            verseEnd: verseEndFilter,
+            verses: passageVerses,
+          })
+        : buildScholarlyCommentariesForPassage({
+            book: bibleBook,
+            chapter: bibleChapter,
+            verseStart: verseStartFilter,
+            verseEnd: verseEndFilter,
+            verses: passageVerses,
+          });
     setPassageCommentaries(localExcerpts);
   }, [
     bibleBook,
@@ -875,6 +914,7 @@ export default function App() {
     verseStartFilter,
     verseEndFilter,
     passageVerses,
+    studyDepth,
   ]);
 
   const fetchScholarlyCommentaries = async () => {
@@ -912,6 +952,7 @@ export default function App() {
           passage: passageRef,
           version: bibleVersion,
           versesText,
+          studyDepth,
         }),
       });
       const data = await res.json();
@@ -921,29 +962,45 @@ export default function App() {
       if (Array.isArray(data.commentaries) && data.commentaries.length > 0) {
         const mapped: CommentaryExcerpt[] = data.commentaries.map(
           (item: any, idx: number) => ({
-            id: `ai-comm-${passageRef}-${Date.now()}-${idx}`,
+            id: `ai-comm-${passageRef}-${studyDepth}-${Date.now()}-${idx}`,
             lens: item.lens || "Exegetical & Lexical",
             scholarOrTradition:
-              item.scholarOrTradition || "Scholarly Commentary",
+              item.scholarOrTradition ||
+              (studyDepth === "plain"
+                ? "Plain & Clear Study Guide"
+                : "Scholarly Commentary"),
             verseFocus: item.verseFocus || passageRef,
-            thesis: item.thesis || `Exegetical Insight on ${passageRef}`,
+            thesis: item.thesis || `Study Insight on ${passageRef}`,
             excerpt: item.excerpt || "",
             lexicalOrContextNote: item.lexicalOrContextNote || "",
           })
         );
         setPassageCommentaries(mapped);
-        showToast(`Loaded scholarly commentary excerpts for ${passageRef}`);
+        showToast(
+          `Loaded ${
+            studyDepth === "plain" ? "plain-English" : "deep exegesis"
+          } study notes for ${passageRef}`
+        );
       }
     } catch {
-      const fallback = buildScholarlyCommentariesForPassage({
-        book: bibleBook,
-        chapter: bibleChapter,
-        verseStart: verseStartFilter,
-        verseEnd: verseEndFilter,
-        verses: passageVerses,
-      });
+      const fallback =
+        studyDepth === "plain"
+          ? buildPlainCommentariesForPassage({
+              book: bibleBook,
+              chapter: bibleChapter,
+              verseStart: verseStartFilter,
+              verseEnd: verseEndFilter,
+              verses: passageVerses,
+            })
+          : buildScholarlyCommentariesForPassage({
+              book: bibleBook,
+              chapter: bibleChapter,
+              verseStart: verseStartFilter,
+              verseEnd: verseEndFilter,
+              verses: passageVerses,
+            });
       setPassageCommentaries(fallback);
-      showToast(`Displayed scholarly commentary insights for ${passageRef}`);
+      showToast(`Displayed study commentary insights for ${passageRef}`);
     } finally {
       setIsLoadingCommentaries(false);
     }
@@ -981,27 +1038,41 @@ export default function App() {
     );
   };
 
-  // Get or build granular verse-specific commentary note for a single verse
+  // Get or build granular verse-specific commentary note for a single verse (honoring Plain vs Deep depth)
   const getVerseCommentaryNote = (
     book: string,
     chapter: number,
     verse: number,
     verseText: string
   ): VerseCommentaryNote => {
-    const cacheKey = `${book} ${chapter}:${verse}`;
-    if (verseCommentaryCache[cacheKey]) {
-      return verseCommentaryCache[cacheKey];
+    const refKey = `${book} ${chapter}:${verse}`;
+    const depthCacheKey = `${refKey}::${studyDepth}`;
+    if (verseCommentaryCache[depthCacheKey]) {
+      return verseCommentaryCache[depthCacheKey];
     }
-    return buildVerseSpecificCommentary({
+    if (studyDepth === "deep" && verseCommentaryCache[refKey]) {
+      return verseCommentaryCache[refKey];
+    }
+    const baseNote = buildVerseSpecificCommentary({
       book,
       chapter,
       verse,
       verseText,
       surroundingVerses: passageVerses,
     });
+    if (studyDepth === "plain") {
+      const plain = buildPlainVerseSummary({ book, chapter, verse, verseText });
+      return {
+        ...baseNote,
+        headline: plain.headline,
+        exegeticalNote: plain.plainNote,
+        preachingAngle: plain.lifeStep,
+      };
+    }
+    return baseNote;
   };
 
-  // Fetch AI-enriched granular single-verse commentary from Gemini
+  // Fetch AI-enriched granular single-verse commentary from Gemini (honoring Plain vs Deep depth)
   const fetchSingleVerseCommentary = async (
     book: string,
     chapter: number,
@@ -1009,6 +1080,7 @@ export default function App() {
     verseText: string
   ) => {
     const cacheKey = `${book} ${chapter}:${verse}`;
+    const depthCacheKey = `${cacheKey}::${studyDepth}`;
     setLoadingVerseCommentaryKey(cacheKey);
     try {
       const surroundingContext = passageVerses
@@ -1026,6 +1098,7 @@ export default function App() {
           version: bibleVersion,
           verseText,
           surroundingContext,
+          studyDepth,
         }),
       });
       const data = await res.json();
@@ -1037,7 +1110,10 @@ export default function App() {
         chapter,
         verse,
         headline:
-          data.headline || `Granular Exegetical Focus on ${cacheKey}`,
+          data.headline ||
+          (studyDepth === "plain"
+            ? `Plain & Clear Insight on ${cacheKey}`
+            : `Granular Exegetical Focus on ${cacheKey}`),
         exegeticalNote:
           data.exegeticalNote ||
           buildVerseSpecificCommentary({
@@ -1069,9 +1145,13 @@ export default function App() {
 
       setVerseCommentaryCache((prev) => ({
         ...prev,
-        [cacheKey]: enriched,
+        [depthCacheKey]: enriched,
       }));
-      showToast(`Generated granular AI verse exegesis for ${cacheKey}`);
+      showToast(
+        `Generated ${
+          studyDepth === "plain" ? "plain-English" : "deep exegesis"
+        } AI study note for ${cacheKey}`
+      );
     } catch {
       const fallback = buildVerseSpecificCommentary({
         book,
@@ -5789,7 +5869,20 @@ ${transitionHtml}`;
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowBookOverview((v) => !v)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md border flex items-center gap-1 transition-colors whitespace-nowrap ${
+                        showBookOverview
+                          ? "bg-amber-800 text-white border-amber-800"
+                          : "bg-white hover:bg-amber-50 text-slate-700 border-slate-200"
+                      }`}
+                      title={`Toggle Book Overview for ${bibleBook} (Author, Setting, Big Picture & Christ Connection)`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Book Intro</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -5866,6 +5959,37 @@ ${transitionHtml}`;
                     </button>
                   </div>
                 </div>
+
+                {/* Collapsible 66-Book Overview Card (Hidden by default for a clean reader) */}
+                {showBookOverview && (
+                  <BookOverviewCard
+                    book={bibleBook}
+                    studyDepth={studyDepth}
+                    onClose={() => setShowBookOverview(false)}
+                    onJumpToReference={(ref) => {
+                      const parsed = parseReferenceParts(ref);
+                      if (parsed) {
+                        loadBiblePassage(
+                          parsed.book,
+                          parsed.chapter,
+                          bibleVersion,
+                          parsed.vStart,
+                          parsed.vEnd
+                        );
+                        showToast(`Opened ${ref}`);
+                      }
+                    }}
+                    onSaveToScratchpad={(content, label) => {
+                      const existing = (currentSermon.scratchpad || "").trim();
+                      updateCurrentSermon({
+                        scratchpad: existing
+                          ? `${existing}\n\n${content}`
+                          : content,
+                      });
+                      showToast(`Saved ${label} to Study Notes`);
+                    }}
+                  />
+                )}
 
                 {/* Verses List */}
                 {isLoadingBible && passageVerses.length === 0 ? (
@@ -6214,17 +6338,38 @@ ${transitionHtml}`;
                                   <span className="px-2 py-0.5 rounded-md bg-amber-900 text-white font-mono text-xs font-bold">
                                     {verseNote.reference}
                                   </span>
-                                  <span
-                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
-                                      verseNote.source === "ai"
-                                        ? "bg-purple-50 text-purple-900 border-purple-200"
-                                        : "bg-amber-50 text-amber-900 border-amber-200"
-                                    }`}
+                                  <div
+                                    className="inline-flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[11px]"
+                                    title="Switch between Plain & Clear (great for new believers) and Deep Exegesis (for seasoned preachers)"
                                   >
-                                    {verseNote.source === "ai"
-                                      ? "Gemini Verse Exegesis"
-                                      : "Verse Exegesis Note"}
-                                  </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setStudyDepth("plain")}
+                                      className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                                        studyDepth === "plain"
+                                          ? "bg-white text-amber-950 shadow-2xs"
+                                          : "text-slate-500 hover:text-slate-800"
+                                      }`}
+                                    >
+                                      Plain
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setStudyDepth("deep")}
+                                      className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                                        studyDepth === "deep"
+                                          ? "bg-white text-amber-950 shadow-2xs"
+                                          : "text-slate-500 hover:text-slate-800"
+                                      }`}
+                                    >
+                                      Deep
+                                    </button>
+                                  </div>
+                                  {verseNote.source === "ai" && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-50 text-purple-900 border border-purple-200">
+                                      AI
+                                    </span>
+                                  )}
                                 </div>
 
                                 <div className="flex items-center gap-1">
@@ -6327,22 +6472,45 @@ ${transitionHtml}`;
                                 </p>
                               </div>
 
-                              {/* Key Term / Lexical Nuance */}
-                              <div className="bg-amber-50/70 border border-amber-200/80 rounded-lg px-3 py-2 space-y-0.5">
-                                <div className="text-[10px] font-mono uppercase tracking-wider text-amber-900 font-bold">
-                                  Key Lexical / Grammatical Focus
-                                </div>
-                                <p className="text-xs text-amber-950 leading-snug">
-                                  {verseNote.keyTerm}
-                                </p>
-                              </div>
+                              {/* One-Tap Key Bible Words & Original Language Lookup */}
+                              <VerseWordLookupStrip
+                                verseText={v.text}
+                                studyDepth={studyDepth}
+                                onJumpToReference={(ref) => {
+                                  const parsed = parseReferenceParts(ref);
+                                  if (parsed) {
+                                    loadBiblePassage(
+                                      parsed.book,
+                                      parsed.chapter,
+                                      bibleVersion,
+                                      parsed.vStart,
+                                      parsed.vEnd
+                                    );
+                                    showToast(`Jumped to ${ref}`);
+                                  }
+                                }}
+                              />
 
-                              {/* Pulpit / Preaching Angle */}
+                              {/* Key Term / Lexical Nuance (Full depth in Deep mode) */}
+                              {studyDepth === "deep" && (
+                                <div className="bg-amber-50/70 border border-amber-200/80 rounded-lg px-3 py-2 space-y-0.5">
+                                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-900 font-bold">
+                                    Key Lexical / Grammatical Focus
+                                  </div>
+                                  <p className="text-xs text-amber-950 leading-snug">
+                                    {verseNote.keyTerm}
+                                  </p>
+                                </div>
+                              )}
+
+                              {/* Life Application / Pulpit Angle */}
                               <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2 flex items-start gap-2">
                                 <Lightbulb className="w-3.5 h-3.5 text-amber-700 flex-none mt-0.5" />
                                 <p className="text-xs text-slate-700 leading-snug">
                                   <span className="font-semibold text-slate-900">
-                                    Preaching Angle:{" "}
+                                    {studyDepth === "plain"
+                                      ? "Life Takeaway: "
+                                      : "Preaching Angle: "}
                                   </span>
                                   {verseNote.preachingAngle}
                                 </p>
@@ -6493,45 +6661,80 @@ ${transitionHtml}`;
             {bibleTab === "bookmarks" && (
               <div className="space-y-4 max-w-2xl mx-auto">
                 <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200 space-y-4">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div>
-                      <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                        <Bookmark className="w-4 h-4 text-amber-800" />
-                        <span>Bookmarked Verses</span>
-                        <span className="font-mono text-xs text-slate-500 font-normal">
-                          ({bookmarkedVerses.length})
-                        </span>
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Quick-reference verses saved in browser storage for
-                        sermon study and quotation
-                      </p>
+                  {/* Quiet Inner Sub-Switcher: Bookmarks | Reading & Study Plans */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap pb-3 border-b border-slate-100">
+                    <div className="inline-flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setBookmarksSubTab("bookmarks")}
+                        className={`px-3 py-1 rounded-md font-semibold flex items-center gap-1.5 transition-colors ${
+                          bookmarksSubTab === "bookmarks"
+                            ? "bg-white text-amber-950 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        <Bookmark className="w-3.5 h-3.5 text-amber-800" />
+                        <span>Saved Verses ({bookmarkedVerses.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBookmarksSubTab("plans")}
+                        className={`px-3 py-1 rounded-md font-semibold flex items-center gap-1.5 transition-colors ${
+                          bookmarksSubTab === "plans"
+                            ? "bg-white text-amber-950 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-amber-800" />
+                        <span>Reading &amp; Study Plans</span>
+                      </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={bookmarkFilterQuery}
-                        onChange={(e) => setBookmarkFilterQuery(e.target.value)}
-                        placeholder="Filter bookmarks..."
-                        className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 w-44 focus:bg-white focus:outline-none focus:ring-1 focus:ring-amber-700 select-text"
-                      />
-                      {bookmarkedVerses.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBookmarkedVerses([]);
-                            showToast("Cleared all bookmarked verses");
-                          }}
-                          className="text-xs text-slate-400 hover:text-rose-600 font-medium px-1.5 py-1"
-                        >
-                          Clear All
-                        </button>
-                      )}
-                    </div>
+                    {bookmarksSubTab === "bookmarks" && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={bookmarkFilterQuery}
+                          onChange={(e) =>
+                            setBookmarkFilterQuery(e.target.value)
+                          }
+                          placeholder="Filter bookmarks..."
+                          className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 w-44 focus:bg-white focus:outline-none focus:ring-1 focus:ring-amber-700 select-text"
+                        />
+                        {bookmarkedVerses.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBookmarkedVerses([]);
+                              showToast("Cleared all bookmarked verses");
+                            }}
+                            className="text-xs text-slate-400 hover:text-rose-600 font-medium px-1.5 py-1"
+                          >
+                            Clear All
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {bookmarkedVerses.length === 0 ? (
+                  {bookmarksSubTab === "plans" ? (
+                    <StudyPlansPanel
+                      currentBook={bibleBook}
+                      currentChapter={bibleChapter}
+                      onOpenChapter={async (book, chapter) => {
+                        await loadBiblePassage(
+                          book,
+                          chapter,
+                          bibleVersion,
+                          null,
+                          null
+                        );
+                        setBibleTab("reader");
+                        showToast(`Opened ${book} ${chapter}`);
+                      }}
+                      onNotify={showToast}
+                    />
+                  ) : bookmarkedVerses.length === 0 ? (
                     <div className="py-10 text-center space-y-2 border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
                       <Bookmark className="w-6 h-6 text-slate-400 mx-auto" />
                       <div className="text-xs font-semibold text-slate-700">
@@ -6704,35 +6907,65 @@ ${transitionHtml}`;
             {bibleTab === "commentaries" && (
               <div className="space-y-4 max-w-2xl mx-auto">
                 <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200 space-y-4">
-                  {/* Commentaries Header */}
+                  {/* Commentaries Header with Plain & Clear ↔ Deep Exegesis Toggle */}
                   <div className="flex items-start justify-between gap-3 flex-wrap pb-3 border-b border-slate-100">
                     <div>
                       <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                         <BookOpen className="w-4 h-4 text-amber-800" />
                         <span>
-                          Scholarly Commentaries on {activeReferenceBadge}
+                          {studyDepth === "plain"
+                            ? `Plain & Clear Study Notes on ${activeReferenceBadge}`
+                            : `Scholarly Commentaries on ${activeReferenceBadge}`}
                         </span>
                       </h3>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Concise grammatical-historical, cultural, and
-                        theological insights—save any excerpt directly to your
-                        Exegesis Scratchpad
+                        {studyDepth === "plain"
+                          ? "Warm, everyday explanations with simple word definitions—great for new believers & personal devotions"
+                          : "Concise grammatical-historical, cultural, and theological insights—save any excerpt to your Scratchpad"}
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div
+                        className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs"
+                        title="Choose your preferred study depth"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setStudyDepth("plain")}
+                          className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                            studyDepth === "plain"
+                              ? "bg-white text-amber-950 shadow-2xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                        >
+                          Plain &amp; Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStudyDepth("deep")}
+                          className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                            studyDepth === "deep"
+                              ? "bg-white text-amber-950 shadow-2xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                        >
+                          Deep Exegesis
+                        </button>
+                      </div>
+
                       <button
                         type="button"
                         onClick={fetchScholarlyCommentaries}
                         disabled={isLoadingCommentaries}
                         className="px-2.5 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                        title="Generate fresh passage-specific scholarly commentary excerpts with Gemini"
+                        title="Generate fresh passage-specific commentary excerpts with Gemini"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>
                           {isLoadingCommentaries
                             ? "Fetching Insights..."
-                            : "AI Refresh Excerpts"}
+                            : "AI Refresh"}
                         </span>
                       </button>
 
@@ -6741,7 +6974,7 @@ ${transitionHtml}`;
                         onClick={saveAllCommentariesToScratchpad}
                         className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-semibold transition-colors"
                       >
-                        Save All to Scratchpad
+                        Save All
                       </button>
                     </div>
                   </div>
@@ -7299,13 +7532,46 @@ ${transitionHtml}`;
                       </button>
                     </div>
                   </div>
+                  {/* Compact Guided Study Frameworks Strip (SOAP / Inductive OIA / Lectio Divina) */}
+                  <div className="flex items-center gap-1.5 flex-wrap mb-2.5 pb-2 border-b border-slate-100">
+                    <span className="text-[11px] font-semibold text-slate-500 mr-0.5">
+                      Study Guides:
+                    </span>
+                    {STUDY_FRAMEWORKS.map((fw) => (
+                      <button
+                        key={fw.id}
+                        type="button"
+                        onClick={() => {
+                          const templateText = buildStudyFrameworkTemplate(
+                            fw.id as StudyFrameworkId,
+                            activeReferenceBadge
+                          );
+                          const existing = (
+                            currentSermon.scratchpad || ""
+                          ).trim();
+                          updateCurrentSermon({
+                            scratchpad: existing
+                              ? `${existing}\n\n${templateText}`
+                              : templateText,
+                          });
+                          showToast(
+                            `Inserted ${fw.name} for ${activeReferenceBadge}`
+                          );
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-slate-50 hover:bg-amber-50 text-slate-700 hover:text-amber-950 border border-slate-200 hover:border-amber-300 text-[11px] font-medium transition-colors"
+                        title={`${fw.name} (${fw.audience}): ${fw.description}`}
+                      >
+                        + {fw.shortLabel}
+                      </button>
+                    ))}
+                  </div>
                   <textarea
                     value={currentSermon.scratchpad || ""}
                     onChange={(e) =>
                       updateCurrentSermon({ scratchpad: e.target.value })
                     }
                     className="w-full flex-1 p-3 text-xs sm:text-sm font-sans bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-1 focus:ring-amber-700 resize-none leading-relaxed select-text"
-                    placeholder="Record original language nuances, historical context, or click 'Generate Word Study' above..."
+                    placeholder="Record personal devotions, SOAP reflections, original language nuances, or click a Study Guide above..."
                   />
                 </div>
               </div>

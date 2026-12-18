@@ -422,17 +422,28 @@ ${rawNotes}`;
     }
   });
 
-  // 6. Scholarly Commentary Excerpts for Active Scripture Passage
+  // 6. Scholarly or Plain-English Commentary Excerpts for Active Scripture Passage
   app.post("/api/gemini/commentaries", async (req, res) => {
     try {
       const {
         passage = "Romans 8:1-17",
         version = "WEB",
         versesText = "",
+        studyDepth = "deep",
       } = req.body;
       const ai = getAiClient();
+      const isPlain = studyDepth === "plain";
 
-      const systemInstruction = `You are a distinguished biblical commentary editor and seminary professor.
+      const systemInstruction = isPlain
+        ? `You are a warm, clear Bible teacher helping a brand-new believer or everyday reader understand ${passage}.
+Generate 4 concise, jargon-free study notes for ${passage} covering these 4 lenses (keep the exact lens labels):
+1. "Exegetical & Lexical" (What this passage means in simple, everyday English—define any Bible terms plainly)
+2. "Historical-Cultural" (Simple story background: who wrote this, who was listening, and what was happening)
+3. "Historical Theology" (Core everyday truth about God's character and promises)
+4. "Pastoral & Christological" (How this passage points to Jesus and one practical step for life today)
+
+Keep every excerpt warm, encouraging, easy to read, and directly grounded in ${passage}.`
+        : `You are a distinguished biblical commentary editor and seminary professor.
 Generate 4 concise, high-impact scholarly commentary excerpts for the specified Scripture passage (${passage}).
 Cover these 4 distinct scholarly lenses across the 4 items:
 1. "Exegetical & Lexical" (Grammatical-historical syntax, Hebrew/Greek lexical nuances, literary structure)
@@ -527,11 +538,22 @@ ${versesText}`;
         version = "WEB",
         verseText = "",
         surroundingContext = "",
+        studyDepth = "deep",
       } = req.body;
       const ai = getAiClient();
       const verseRef = `${book} ${chapter}:${verse}`;
+      const isPlain = studyDepth === "plain";
 
-      const systemInstruction = `You are an evangelical and historical-grammatical biblical exegete and seminary commentary author.
+      const systemInstruction = isPlain
+        ? `You are a warm, approachable Bible teacher explaining ${verseRef} (${version}) to a new believer or everyday reader.
+Focus strictly on this specific verse (${verseRef}: "${verseText}") in its surrounding context using clear, friendly, jargon-free English.
+Return a JSON object with:
+- "headline": A warm, clear 4-8 word summary of ${verseRef}
+- "exegeticalNote": 2-3 simple, clear sentences explaining what this verse means in plain everyday language without academic jargon
+- "keyTerm": One key word or phrase in ${verseRef} explained in simple everyday terms (with optional Greek/Hebrew note in parentheses)
+- "crossReferences": Array of 2-3 helpful related Scripture references (e.g. ["John 5:24", "Galatians 5:16"])
+- "preachingAngle": 1 encouraging sentence on how to live out or pray this verse today.`
+        : `You are an evangelical and historical-grammatical biblical exegete and seminary commentary author.
 Provide a concise, granular single-verse commentary note for ${verseRef} (${version}).
 Focus strictly on this specific verse (${verseRef}: "${verseText}") within its immediate chapter context.
 Return a JSON object with:
