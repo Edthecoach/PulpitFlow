@@ -105,9 +105,9 @@ const SOP_MODULES: SOPModule[] = [
     steps: [
       {
         id: "sop2-1",
-        action: "Set your sermon title, series, date & preaching style",
+        action: "Start from a Pastoral Template, open passage, or Duplicate Sermon",
         detail:
-          "Enter your sermon title at the top of the Right Pane and expand Details if you want to set Series, Preaching Date, Big Idea, or Homiletical Mode (Expository, Textual, or Topical).",
+          "Open the Sermon Switcher in the top-left bar and click New / Templates to start from your open passage, clone your current sermon, or pick a ready-made template (Expository 3-Point, Topical, Funeral / Memorial, Wedding, Communion, Midweek Devotional, or Blank Canvas). Expand Details to edit Series, Date, Big Idea, or Homiletical Mode.",
       },
       {
         id: "sop2-2",
@@ -432,8 +432,16 @@ export function buildNotebookLMSOPMarkdown(): string {
     "## Workspace Overview at a Glance",
     "- **Left Pane (Scripture & Exegesis Studio):** 66-book Bible Reader with smooth scrolling, Parallel Translation Comparison (WEB, KJV, ASV, BBE), 3-color Verse Highlighter, Personal Verse-by-Verse Study Notes, Cloud-Synced Bookmarks, Scholarly Commentaries, Cross-References & Redemptive Themes, and Exegesis Scratchpad with Scripture Context Search.",
     "- **Right Pane (Sermon Studio — 4 Writing Modes):** Full Manuscript Editor (with Instant Type-to-Insert Scripture and `[PAUSE]`, `[SLIDE]`, `[RESPONSE]`, `[READ ALOUD]` cues), Color-Coded Modular Sermon Blocks (Drag, Collapse & Lock), AI Sermon Notes Organizer, and Outline Builder with Time Budget.",
-    "- **Top Bar & Menu Tools:** Sermon Switcher, Full Sermon Archive Search, Illustration & Quote Vault, Series & Preaching Calendar, Bulletin Handout & Small Group Guide, Cloud Sync Across Devices, Dark Background Mode, Flexible Split Layouts, and Installable Offline Tablet App (PWA).",
+    "- **Top Bar & Menu Tools:** Sermon Switcher (with Pastoral Templates & 1-Click Duplicate), Full Sermon Archive Search, Illustration & Quote Vault, Series & Preaching Calendar, Bulletin Handout & Small Group Guide, Cloud Sync Across Devices, Dark Background Mode, Flexible Split Layouts, and Installable Offline Tablet App (PWA).",
     "- **Preach Mode (Pulpit Delivery):** Distraction-free preaching from 5 sources (Manuscript, Blocks, Sermon Notes, Outline, or Study Notes) with optional Side-by-Side Scripture, Countdown Timer & Stopwatch, Screen Wake Lock, and the calm bottom 'Up Next' Peek-Ahead & Quick Jump Bar.",
+    "",
+    "## Key Benefits of Using PulpitFlow",
+    "1. **Study & Write Without Tab-Hopping:** Read Scripture, compare translations, highlight verses, review commentaries, and write your sermon on one split screen.",
+    "2. **Reclaim Hours Every Week:** Start fast from pastoral templates (Expository, Topical, Funeral, Wedding, Communion) or duplicate an existing sermon layout.",
+    "3. **Preach Your Way:** Switch effortlessly between full Manuscript, drag-and-drop Modular Blocks, organized Notes, or timed Outlines—with instant type-to-insert Scripture.",
+    "4. **Calm Pulpit Confidence:** Distraction-free Preach Mode with Screen Wake Lock, Countdown Timer, highlighted `[PAUSE]` / `[READ ALOUD]` cues, and bottom 'Up Next' navigation.",
+    "5. **Offline Sanctuary Reliability:** Install as an offline-ready tablet or desktop app (PWA) backed by Google Cloud Sync across devices.",
+    "6. **Compounding Lifetime Library & Church Discipleship:** Search every past sermon and illustration in seconds, plan series on the Preaching Calendar, and generate Sunday Bulletin Handouts & Small Group Guides in one click.",
     "",
     "---",
     "",
@@ -468,6 +476,7 @@ export function buildNotebookLMSOPMarkdown(): string {
 interface SermonSOPGuideProps {
   onBackToManuscript: () => void;
   onOpenFeatures: () => void;
+  onOpenBenefits?: () => void;
   onTriggerAction: (key: SOPModule["ctaKey"]) => void;
   onNotify: (msg: string) => void;
 }
@@ -475,6 +484,7 @@ interface SermonSOPGuideProps {
 export const SermonSOPGuide: React.FC<SermonSOPGuideProps> = ({
   onBackToManuscript,
   onOpenFeatures,
+  onOpenBenefits,
   onTriggerAction,
   onNotify,
 }) => {
@@ -676,7 +686,16 @@ export const SermonSOPGuide: React.FC<SermonSOPGuideProps> = ({
               narrated tutorial video.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {onOpenBenefits && (
+              <button
+                type="button"
+                onClick={onOpenBenefits}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+              >
+                Benefits
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenFeatures}

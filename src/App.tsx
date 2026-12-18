@@ -100,6 +100,14 @@ import {
   PWAInstallButton,
 } from "./components/PWAInstallControls";
 import { SermonSOPGuide } from "./components/SermonSOPGuide";
+import { AppBenefitsView } from "./components/AppBenefitsView";
+import { NewSermonTemplateModal } from "./components/NewSermonTemplateModal";
+import {
+  buildSermonFromTemplate,
+  duplicateSermonDocument,
+  SERMON_TEMPLATES,
+  SermonTemplateId,
+} from "./data/sermonTemplates";
 import {
   DetectedScriptureRef,
   detectLatestScriptureRef,
@@ -478,6 +486,7 @@ export default function App() {
   const [showVoiceMenu, setShowVoiceMenu] = useState<boolean>(false);
   const [showAiMenu, setShowAiMenu] = useState<boolean>(false);
   const [showLibraryModal, setShowLibraryModal] = useState<boolean>(false);
+  const [showNewSermonModal, setShowNewSermonModal] = useState<boolean>(false);
   const [showPreachModal, setShowPreachModal] = useState<boolean>(false);
   const [showTranscribeModal, setShowTranscribeModal] = useState<boolean>(false);
   const [showHomileticGuide, setShowHomileticGuide] = useState<boolean>(false);
@@ -1273,7 +1282,13 @@ export default function App() {
 
   // Right Pane Mode
   const [editorViewMode, setEditorViewMode] = useState<
-    "manuscript" | "blocks" | "organizer" | "outline" | "features" | "howto"
+    | "manuscript"
+    | "blocks"
+    | "organizer"
+    | "outline"
+    | "features"
+    | "howto"
+    | "benefits"
   >("manuscript");
   const [detectedManuscriptRef, setDetectedManuscriptRef] =
     useState<DetectedScriptureRef | null>(null);
@@ -3813,8 +3828,11 @@ ${transitionHtml}`;
     );
   };
 
-  // Create / Manage Sermons (Rooted in the currently selected Scripture passage)
-  const createNewSermon = () => {
+  // Create / Manage Sermons (Rooted in the currently selected Scripture passage or Pastoral Template)
+  const createNewSermon = (options?: {
+    customTitle?: string;
+    customSeries?: string;
+  }) => {
     const pkg = buildSermonPackageFromPassage({
       book: bibleBook,
       chapter: bibleChapter,
@@ -3827,9 +3845,9 @@ ${transitionHtml}`;
 
     const newDoc: SermonDocument = {
       id: "sermon-" + Date.now(),
-      title: pkg.title,
+      title: options?.customTitle?.trim() || pkg.title,
       titleSuggestions: pkg.titleSuggestions,
-      series: "Sunday Series",
+      series: options?.customSeries?.trim() || "Sunday Series",
       date: new Date().toISOString().split("T")[0],
       passageTag: pkg.passageTag,
       homileticalMode: "expository",
@@ -3843,17 +3861,55 @@ ${transitionHtml}`;
     setCurrentSermonId(newDoc.id);
     setShowSermonMenu(false);
     setShowLibraryModal(false);
+    setShowNewSermonModal(false);
     showToast(`Created sermon from ${pkg.passageTag}`);
   };
 
-  const duplicateSermon = (sermon: SermonDocument) => {
-    const copy: SermonDocument = {
-      ...JSON.parse(JSON.stringify(sermon)),
-      id: "sermon-" + Date.now(),
-      title: `${sermon.title || "Untitled"} (Copy)`,
-    };
+  const createSermonFromTemplate = (
+    templateId: SermonTemplateId,
+    options?: { customTitle?: string; customSeries?: string }
+  ) => {
+    const templateDef = SERMON_TEMPLATES.find((t) => t.id === templateId);
+    const newDoc = buildSermonFromTemplate(templateId, {
+      activePassageRef: activeReferenceBadge,
+      customTitle: options?.customTitle,
+      customSeries: options?.customSeries,
+    });
+
+    setSermons((prev) => [newDoc, ...prev]);
+    setCurrentSermonId(newDoc.id);
+    setShowSermonMenu(false);
+    setShowLibraryModal(false);
+    setShowNewSermonModal(false);
+
+    if (templateDef?.defaultPassageTag) {
+      parseAndLoadReference(templateDef.defaultPassageTag, false);
+    }
+
+    showToast(
+      `Started "${newDoc.title}" from ${templateDef?.name || "template"}`
+    );
+  };
+
+  const duplicateSermon = (
+    sermon: SermonDocument,
+    options?: {
+      customTitle?: string;
+      customSeries?: string;
+      switchToCopy?: boolean;
+    }
+  ) => {
+    const copy = duplicateSermonDocument(sermon, {
+      customTitle: options?.customTitle,
+      customSeries: options?.customSeries,
+    });
     setSermons((prev) => [copy, ...prev]);
-    showToast("Duplicated sermon manuscript");
+    if (options?.switchToCopy) {
+      setCurrentSermonId(copy.id);
+      setShowSermonMenu(false);
+      setShowNewSermonModal(false);
+    }
+    showToast(`Duplicated "${sermon.title || "Untitled Sermon"}"`);
   };
 
   const deleteSermon = (id: string) => {
@@ -4042,11 +4098,14 @@ ${transitionHtml}`;
                   </span>
                   <button
                     type="button"
-                    onClick={createNewSermon}
+                    onClick={() => {
+                      setShowSermonMenu(false);
+                      setShowNewSermonModal(true);
+                    }}
                     className="text-xs text-amber-800 hover:text-amber-950 font-semibold flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    New from {activeReferenceBadge}
+                    New / Templates
                   </button>
                 </div>
                 <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
@@ -4082,16 +4141,27 @@ ${transitionHtml}`;
                     </button>
                   ))}
                 </div>
-                <div className="pt-2 px-3 border-t border-slate-100 mt-1">
+                <div className="pt-2 px-3 border-t border-slate-100 mt-1 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      duplicateSermon(currentSermon, { switchToCopy: true })
+                    }
+                    title="Duplicate current sermon"
+                    className="px-2.5 py-1.5 text-xs text-slate-700 hover:text-amber-900 bg-slate-50 hover:bg-amber-50 rounded-md font-medium transition-colors flex items-center gap-1 shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Duplicate</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
                       setShowSermonMenu(false);
                       setShowLibraryModal(true);
                     }}
-                    className="w-full text-center py-1.5 text-xs text-slate-700 hover:text-slate-950 bg-slate-50 hover:bg-slate-100 rounded-md font-medium transition-colors"
+                    className="flex-1 text-center py-1.5 text-xs text-slate-700 hover:text-slate-950 bg-slate-50 hover:bg-slate-100 rounded-md font-medium transition-colors"
                   >
-                    Manage Sermon Library ({sermons.length})
+                    Library ({sermons.length})
                   </button>
                 </div>
               </div>
@@ -4659,6 +4729,18 @@ ${transitionHtml}`;
                 >
                   <HelpCircle className="w-3.5 h-3.5 text-amber-800 shrink-0" />
                   <span>How To Use · SOP &amp; Video Guide</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditorViewMode("benefits");
+                    setShowPreachModal(false);
+                    setShowQuickJumpMenu(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Benefits of PulpitFlow</span>
                 </button>
                 <button
                   type="button"
@@ -9221,6 +9303,7 @@ ${transitionHtml}`;
               <SermonSOPGuide
                 onBackToManuscript={() => setEditorViewMode("manuscript")}
                 onOpenFeatures={() => setEditorViewMode("features")}
+                onOpenBenefits={() => setEditorViewMode("benefits")}
                 onTriggerAction={(actionKey) => {
                   if (actionKey === "reader") {
                     setBibleTab("reader");
@@ -9239,6 +9322,17 @@ ${transitionHtml}`;
                     setShowCloudSyncModal(true);
                   }
                 }}
+                onNotify={showToast}
+              />
+            )}
+
+            {/* Benefits of Using PulpitFlow View */}
+            {editorViewMode === "benefits" && (
+              <AppBenefitsView
+                onBackToManuscript={() => setEditorViewMode("manuscript")}
+                onOpenHowTo={() => setEditorViewMode("howto")}
+                onOpenFeatures={() => setEditorViewMode("features")}
+                onOpenTemplates={() => setShowNewSermonModal(true)}
                 onNotify={showToast}
               />
             )}
@@ -9264,7 +9358,14 @@ ${transitionHtml}`;
                         your workspace.
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setEditorViewMode("benefits")}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+                      >
+                        Benefits
+                      </button>
                       <button
                         type="button"
                         onClick={() => setEditorViewMode("howto")}
@@ -11199,11 +11300,31 @@ ${transitionHtml}`;
           setShowPreachModal(true);
         }}
         onCreateNewSermon={() => {
-          createNewSermon();
           setShowLibraryModal(false);
+          setShowNewSermonModal(true);
         }}
         onDuplicateSermon={(s) => duplicateSermon(s)}
         onDeleteSermon={(id) => deleteSermon(id)}
+      />
+
+      {/* ============================================== */}
+      {/* MODAL: NEW SERMON TEMPLATES & DUPLICATE        */}
+      {/* ============================================== */}
+      <NewSermonTemplateModal
+        isOpen={showNewSermonModal}
+        onClose={() => setShowNewSermonModal(false)}
+        activeReferenceBadge={activeReferenceBadge}
+        currentSermon={currentSermon}
+        onCreateFromPassage={(opts) => createNewSermon(opts)}
+        onCreateFromTemplate={(templateId, opts) =>
+          createSermonFromTemplate(templateId, opts)
+        }
+        onDuplicateCurrent={(opts) =>
+          duplicateSermon(currentSermon, {
+            ...opts,
+            switchToCopy: true,
+          })
+        }
       />
 
       {/* ============================================== */}
