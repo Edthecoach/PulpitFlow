@@ -24,6 +24,7 @@ import {
   Play,
   Plus,
   Printer,
+  QrCode,
   Quote,
   RotateCcw,
   Search,
@@ -105,6 +106,12 @@ import { NewSermonTemplateModal } from "./components/NewSermonTemplateModal";
 import { BookOverviewCard } from "./components/BookOverviewCard";
 import { StudyPlansPanel } from "./components/StudyPlansPanel";
 import { VerseWordLookupStrip } from "./components/VerseWordLookupStrip";
+import { ShareMode, ShareQRModal } from "./components/ShareQRModal";
+import { SharedSermonModal } from "./components/SharedSermonModal";
+import {
+  parseIncomingShareUrl,
+  SharedSermonPayload,
+} from "./lib/shareLinks";
 import {
   buildPlainCommentariesForPassage,
   buildPlainVerseSummary,
@@ -122,6 +129,7 @@ import {
 import {
   DetectedScriptureRef,
   detectLatestScriptureRef,
+  fetchReferenceStringExcerpt,
   fetchScriptureExcerpt,
 } from "./lib/scriptureAutoInsert";
 import {
@@ -507,6 +515,17 @@ export default function App() {
   const [showPreachingCalendar, setShowPreachingCalendar] =
     useState<boolean>(false);
   const [showHandoutGuide, setShowHandoutGuide] = useState<boolean>(false);
+  const [showShareQRModal, setShowShareQRModal] = useState<boolean>(false);
+  const [shareQRInitialMode, setShareQRInitialMode] =
+    useState<ShareMode>("app");
+  const [incomingSharedSermon, setIncomingSharedSermon] =
+    useState<SharedSermonPayload | null>(null);
+
+  const openShareQR = (mode: ShareMode = "app") => {
+    setShareQRInitialMode(mode);
+    setShowShareQRModal(true);
+    setShowQuickJumpMenu(false);
+  };
 
   // Cloud Sync (Firebase Auth + Firestore)
   const [cloudUser, setCloudUser] = useState<User | null>(null);
@@ -3542,38 +3561,409 @@ export default function App() {
       .join(" ");
   };
 
+  const formatMultiPassageTag = (refs: string[]) => {
+    const clean = refs.map((r) => r.trim()).filter(Boolean);
+    if (clean.length === 0) return activeReferenceBadge;
+    if (clean.length === 1) return clean[0];
+    if (clean.length === 2) return `${clean[0]}; ${clean[1]}`;
+    return `${clean[0]}; ${clean[1]} +${clean.length - 2} more`;
+  };
+
+  const getEffectiveSermonPassages = (): string[] => {
+    const rawRefs = (currentSermon.topicalRefs || [])
+      .map((r) => r.trim())
+      .filter(Boolean);
+    if (rawRefs.length > 0) return rawRefs;
+    const fallback = (currentSermon.passageTag || activeReferenceBadge || "").trim();
+    return fallback ? [fallback] : [];
+  };
+
+  const openPassageFromReferenceString = (
+    refStr: string,
+    versionOverride?: string
+  ) => {
+    const parsed = parseReferenceParts(refStr);
+    if (!parsed) return false;
+    const nextVersion = versionOverride || bibleVersion;
+    loadBiblePassage(
+      parsed.book,
+      parsed.chapter,
+      nextVersion,
+      parsed.vStart,
+      parsed.vEnd
+    );
+    setBibleTab("reader");
+    return true;
+  };
+
+  const handleImportSharedSermon = (shared: SharedSermonPayload) => {
+    const id = `sermon-${Date.now()}`;
+    const passages =
+      shared.passages.length > 0 ? shared.passages : [activeReferenceBadge];
+    const passageTag = formatMultiPassageTag(passages);
+    const outlineSections =
+      shared.outline.length > 0
+        ? shared.outline.map((item) => ({
+            name: item.name || "Main Point",
+            minutes: 6,
+            notes: item.notes || "",
+          }))
+        : [
+            {
+              name: "I. Opening & Scripture Context",
+              minutes: 5,
+              notes: `Read ${passageTag} together.`,
+            },
+          ];
+
+    const notesParts: string[] = [];
+    if (shared.bigIdea) {
+      notesParts.push(
+        `<blockquote class="scripture-quote"><strong>The Big Idea:</strong> ${escapeHtmlText(
+          shared.bigIdea
+        )}</blockquote>`
+      );
+    }
+    outlineSections.forEach((sec) => {
+      notesParts.push(`<h2>${escapeHtmlText(sec.name)}</h2>`);
+      if (sec.notes) {
+        notesParts.push(`<p>${escapeHtmlText(sec.notes)}</p>`);
+      }
+    });
+
+    const newSermon: SermonDocument = {
+      id,
+      title: shared.title || "Shared Sermon",
+      series: shared.series || "",
+      date: shared.date || new Date().toISOString().slice(0, 10),
+      passageTag,
+      homileticalMode: passages.length > 1 ? "topical" : "expository",
+      topicalRefs: passages,
+      bigIdea: shared.bigIdea || "",
+      notes:
+        notesParts.join("\n") ||
+        `<p>Imported shared sermon notes for ${escapeHtmlText(passageTag)}.</p>`,
+      outline: outlineSections,
+      scratchpad: `Imported from shared PulpitFlow link.\nScripture: ${passages.join(
+        "; "
+      )} (${shared.version})`,
+    };
+
+    setSermons((prev) => [newSermon, ...prev]);
+    setCurrentSermonId(id);
+    if (passages[0]) {
+      openPassageFromReferenceString(passages[0], shared.version);
+    }
+    if (cloudUser) {
+      saveSermonToCloud(cloudUser.uid, toSyncableSermon(newSermon)).catch(
+        () => {}
+      );
+    }
+    showToast(`Saved "${newSermon.title}" to your Sermons`);
+  };
+
+  // Detect incoming shared QR / link URL parameters (?shared=... or ?passage=...)
+  const handledIncomingShareRef = useRef(false);
+  useEffect(() => {
+    if (handledIncomingShareRef.current || typeof window === "undefined") {
+      return;
+    }
+    handledIncomingShareRef.current = true;
+    const incoming = parseIncomingShareUrl(window.location.search);
+    if (!incoming) return;
+
+    // Clean query string so refreshing later doesn't reopen the share dialog
+    try {
+      window.history.replaceState({}, "", window.location.pathname);
+    } catch {}
+
+    if (incoming.kind === "sermon") {
+      setIncomingSharedSermon(incoming.sermon);
+      if (incoming.sermon.passages[0]) {
+        openPassageFromReferenceString(
+          incoming.sermon.passages[0],
+          incoming.sermon.version
+        );
+      }
+      return;
+    }
+
+    if (incoming.kind === "passage") {
+      const opened = openPassageFromReferenceString(
+        incoming.passage,
+        incoming.version
+      );
+      if (opened) {
+        const allShared = [incoming.passage, ...incoming.extraPassages];
+        showToast(
+          allShared.length > 1
+            ? `Opened shared passages: ${allShared.join(" · ")}`
+            : `Opened shared passage: ${incoming.passage}`
+        );
+      }
+    }
+  }, []);
+
+  const addSermonPassageRef = (rawRef: string) => {
+    const trimmed = rawRef.trim();
+    if (!trimmed) return;
+    const currentList = getEffectiveSermonPassages();
+    if (
+      currentList.some((r) => r.toLowerCase() === trimmed.toLowerCase())
+    ) {
+      showToast(`${trimmed} is already in your Sermon Passages`);
+      return;
+    }
+    const nextRefs = [...currentList, trimmed];
+    updateCurrentSermon({
+      topicalRefs: nextRefs,
+      passageTag: formatMultiPassageTag(nextRefs),
+    });
+    showToast(`Added ${trimmed} to your Sermon Passages (${nextRefs.length} texts)`);
+  };
+
+  const removeSermonPassageRef = (idx: number) => {
+    const currentList = getEffectiveSermonPassages();
+    const nextRefs = currentList.filter((_, i) => i !== idx);
+    updateCurrentSermon({
+      topicalRefs: nextRefs,
+      passageTag:
+        nextRefs.length > 0
+          ? formatMultiPassageTag(nextRefs)
+          : activeReferenceBadge,
+    });
+  };
+
+  const collectAllSermonPassagesPayload = async () => {
+    const passagesList = getEffectiveSermonPassages();
+    const activeRefLower = activeReferenceBadge.toLowerCase();
+
+    const snippets = await Promise.all(
+      passagesList.map(async (ref) => {
+        if (ref.toLowerCase() === activeRefLower && passageVerses.length > 0) {
+          return {
+            canonicalRef: activeReferenceBadge,
+            text: getActiveScriptureVersesText(),
+          };
+        }
+        return fetchReferenceStringExcerpt(ref, bibleVersion);
+      })
+    );
+
+    const combinedPassageLabel = passagesList.join("; ");
+    const combinedVersesText =
+      snippets.length > 1
+        ? snippets
+            .map(
+              (s, i) =>
+                `=== Passage ${i + 1}: ${s.canonicalRef || passagesList[i]} (${bibleVersion}) ===\n${s.text}`
+            )
+            .join("\n\n")
+        : snippets[0]?.text || getActiveScriptureVersesText();
+
+    return {
+      passagesList,
+      combinedPassageLabel,
+      combinedVersesText,
+      snippets,
+    };
+  };
+
+  const buildLocalMultiPassagePackage = (
+    snippets: { canonicalRef: string; text: string }[]
+  ) => {
+    const refs = snippets.map((s) => s.canonicalRef).filter(Boolean);
+    const displayTag = formatMultiPassageTag(refs);
+    const fullList = refs.join("; ");
+    const quoteBlocks = snippets
+      .map(
+        (s) =>
+          `<blockquote class="scripture-quote"><strong>${escapeHtmlText(
+            s.canonicalRef
+          )} (${escapeHtmlText(bibleVersion)}):</strong> "${escapeHtmlText(
+            s.text
+          )}"</blockquote>`
+      )
+      .join("\n");
+
+    const pointSections = snippets
+      .map(
+        (s, idx) =>
+          `<h2>Point ${idx + 1}: Witness of ${escapeHtmlText(
+            s.canonicalRef
+          )}</h2>
+<blockquote class="scripture-quote"><strong>${escapeHtmlText(
+            s.canonicalRef
+          )} (${escapeHtmlText(bibleVersion)}):</strong> "${escapeHtmlText(
+            s.text
+          )}"</blockquote>
+<p>Unpack what ${escapeHtmlText(
+            s.canonicalRef
+          )} reveals about God's character and show how it connects directly with ${escapeHtmlText(
+            refs.filter((_, i) => i !== idx).join(" and ") || "the whole of Scripture"
+          )}. <span class="cue-badge cue-pause">[PAUSE]</span></p>`
+      )
+      .join("\n");
+
+    const notes = `<h1>Introduction: One Unifying Word Across Scripture</h1>
+<blockquote class="illustration-box"><strong>Opening Illustration:</strong> Begin with a real-life tension or question that connects our daily lives to the unified witness of ${escapeHtmlText(
+      fullList
+    )}.</blockquote>
+<p>Today we open Scripture across ${refs.length} passages—<strong>${escapeHtmlText(
+      fullList
+    )}</strong>—to hear one coherent Gospel melody. <span class="cue-badge cue-slide">[SLIDE]</span></p>
+${quoteBlocks}
+${pointSections}
+<h1>Conclusion &amp; Gospel Response</h1>
+<p>Bring together the promises of ${escapeHtmlText(
+      fullList
+    )} into one clear call to trust and follow Christ this week. <span class="cue-badge cue-response">[CONGREGATIONAL PRAYER]</span></p>`;
+
+    const outline = [
+      {
+        name: `Introduction & Unifying Theme (${displayTag})`,
+        minutes: 4,
+        notes: `Introduce the shared biblical tension across ${fullList}.`,
+      },
+      ...snippets.map((s, idx) => ({
+        name: `Movement ${idx + 1}: ${s.canonicalRef}`,
+        minutes: Math.max(5, Math.round(20 / Math.max(1, snippets.length))),
+        notes: `Unpack ${s.canonicalRef} and connect its truth to the whole message.`,
+      })),
+      {
+        name: "Conclusion & Pastoral Response",
+        minutes: 4,
+        notes: `Weave all ${refs.length} passages together into a Christ-centered invitation.`,
+      },
+    ];
+
+    const scratchpad = `Multi-Passage Study Notes (${fullList}):\n${snippets
+      .map((s) => `• ${s.canonicalRef}: ${s.text.slice(0, 180)}`)
+      .join("\n")}`;
+
+    return {
+      passageTag: displayTag,
+      title: `Unified in the Word (${displayTag})`,
+      titleSuggestions: [
+        `One Gospel Thread: ${displayTag}`,
+        `Scripture Speaks Together (${displayTag})`,
+        `Anchored in Every Promise (${refs[0] || activeReferenceBadge})`,
+        `Living by the Whole Counsel of God`,
+      ],
+      bigIdea: `Across ${fullList}, God reveals one faithful redemptive promise that calls us to trust and follow Christ.`,
+      notes,
+      outline,
+      scratchpad,
+    };
+  };
+
   const handleAiGenerateFullSermonFromText = async () => {
     setShowAiMenu(false);
-    await syncSermonToChosenScripture({
-      book: bibleBook,
-      chapter: bibleChapter,
-      version: bibleVersion,
-      vStart: verseStartFilter,
-      vEnd: verseEndFilter,
-      versesList: passageVerses,
-      runAiEnrichment: true,
-    });
+    const attached = getEffectiveSermonPassages();
+    if (attached.length <= 1) {
+      await syncSermonToChosenScripture({
+        book: bibleBook,
+        chapter: bibleChapter,
+        version: bibleVersion,
+        vStart: verseStartFilter,
+        vEnd: verseEndFilter,
+        versesList: passageVerses,
+        runAiEnrichment: true,
+      });
+      return;
+    }
+
+    // Multi-passage AI synthesis across all attached Bible books/verses
+    setAiLoadingTask(`Weaving ${attached.length} Passages...`);
+    showToast(
+      `Fetching & weaving ${attached.length} passages (${attached.join(", ")})...`
+    );
+
+    try {
+      const payload = await collectAllSermonPassagesPayload();
+      const localPkg = buildLocalMultiPassagePackage(payload.snippets);
+
+      isInternalEditorUpdate.current = false;
+      updateCurrentSermon({
+        passageTag: localPkg.passageTag,
+        topicalRefs: payload.passagesList,
+        title: localPkg.title,
+        titleSuggestions: localPkg.titleSuggestions,
+        bigIdea: localPkg.bigIdea,
+        notes: localPkg.notes,
+        outline: localPkg.outline,
+        scratchpad: localPkg.scratchpad,
+      });
+
+      const res = await fetch("/api/gemini/sermon-from-scripture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passage: payload.combinedPassageLabel,
+          passages: payload.passagesList,
+          version: bibleVersion,
+          versesText: payload.combinedVersesText,
+          mode: currentSermon.homileticalMode,
+          series: currentSermon.series,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "AI sermon generation failed");
+
+      isInternalEditorUpdate.current = false;
+      updateCurrentSermon({
+        passageTag: localPkg.passageTag,
+        topicalRefs: payload.passagesList,
+        title: data.title || localPkg.title,
+        titleSuggestions:
+          Array.isArray(data.titleSuggestions) &&
+          data.titleSuggestions.length > 0
+            ? data.titleSuggestions
+            : localPkg.titleSuggestions,
+        bigIdea: data.bigIdea || localPkg.bigIdea,
+        notes: data.manuscriptHtml || localPkg.notes,
+        outline:
+          Array.isArray(data.outline) && data.outline.length > 0
+            ? data.outline
+            : localPkg.outline,
+        scratchpad: data.scratchpad || localPkg.scratchpad,
+      });
+
+      showToast(
+        `Generated unified sermon from ${payload.passagesList.length} passages!`
+      );
+    } catch {
+      showToast(
+        `Built multi-passage sermon framework for ${attached.join("; ")}`
+      );
+    } finally {
+      setAiLoadingTask(null);
+    }
   };
 
   const handleAiGenerateOutline = async () => {
     setShowAiMenu(false);
     setAiLoadingTask("Generating Outline...");
-    const passage =
-      currentSermon.passageTag || `${bibleBook} ${bibleChapter}`;
+    const attached = getEffectiveSermonPassages();
+    const passageLabel =
+      attached.length > 1
+        ? attached.join("; ")
+        : currentSermon.passageTag || `${bibleBook} ${bibleChapter}`;
     showToast(
-      `Generating ${currentSermon.homileticalMode.toUpperCase()} outline for ${passage}...`
+      `Generating ${currentSermon.homileticalMode.toUpperCase()} outline for ${passageLabel}...`
     );
     try {
-      const versesText = getActiveScriptureVersesText();
+      const payload = await collectAllSermonPassagesPayload();
       const res = await fetch("/api/gemini/outline", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: currentSermon.homileticalMode,
           title: currentSermon.title,
-          passage,
+          passage: payload.combinedPassageLabel || passageLabel,
+          passages: payload.passagesList,
           bigIdea: currentSermon.bigIdea,
-          versesText,
+          versesText: payload.combinedVersesText,
         }),
       });
       const data = await res.json();
@@ -3581,7 +3971,7 @@ export default function App() {
       if (Array.isArray(data.outline) && data.outline.length > 0) {
         updateCurrentSermon({ outline: data.outline });
         setEditorViewMode("outline");
-        showToast(`Generated homiletical outline for ${passage}`);
+        showToast(`Generated homiletical outline for ${passageLabel}`);
       }
     } catch (err: any) {
       showToast(err.message || "Outline generation failed");
@@ -3623,20 +4013,24 @@ export default function App() {
   const handleAiIllustration = async () => {
     setShowAiMenu(false);
     setAiLoadingTask("Illustration...");
+    const attached = getEffectiveSermonPassages();
     const passage =
-      currentSermon.passageTag || `${bibleBook} ${bibleChapter}`;
+      attached.length > 1
+        ? attached.join("; ")
+        : currentSermon.passageTag || `${bibleBook} ${bibleChapter}`;
     showToast(`Crafting opening illustration for ${passage}...`);
     try {
-      const versesText = getActiveScriptureVersesText();
+      const payload = await collectAllSermonPassagesPayload();
       const res = await fetch("/api/gemini/illustration", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: currentSermon.title,
-          passage,
+          passage: payload.combinedPassageLabel || passage,
+          passages: payload.passagesList,
           bigIdea: currentSermon.bigIdea,
           mode: currentSermon.homileticalMode,
-          versesText,
+          versesText: payload.combinedVersesText,
         }),
       });
       const data = await res.json();
@@ -3882,8 +4276,29 @@ ${transitionHtml}`;
     showToast("Synced organized notes to Outline View");
   };
 
-  // Homiletical Mode Templates (Passage-Aware)
-  const applyHomileticModeTemplate = () => {
+  // Homiletical Mode Templates (Single or Multi-Passage Aware)
+  const applyHomileticModeTemplate = async () => {
+    const attached = getEffectiveSermonPassages();
+    if (attached.length > 1) {
+      const payload = await collectAllSermonPassagesPayload();
+      const multiPkg = buildLocalMultiPassagePackage(payload.snippets);
+      isInternalEditorUpdate.current = false;
+      updateCurrentSermon({
+        passageTag: multiPkg.passageTag,
+        topicalRefs: payload.passagesList,
+        title: multiPkg.title,
+        titleSuggestions: multiPkg.titleSuggestions,
+        bigIdea: multiPkg.bigIdea,
+        notes: multiPkg.notes,
+        outline: multiPkg.outline,
+        scratchpad: multiPkg.scratchpad,
+      });
+      showToast(
+        `Rebuilt sermon framework across ${payload.passagesList.length} passages`
+      );
+      return;
+    }
+
     const pkg = buildSermonPackageFromPassage({
       book: bibleBook,
       chapter: bibleChapter,
@@ -4665,6 +5080,17 @@ ${transitionHtml}`;
             )}
           </button>
 
+          {/* Share Link & QR Code Shortcut (Desktop/Tablet; also inside Menu on Mobile) */}
+          <button
+            type="button"
+            onClick={() => openShareQR("app")}
+            aria-label="Share Link and QR Code"
+            title="Share PulpitFlow, current passage, or sermon via QR Code & Link"
+            className="hidden sm:inline-flex p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-amber-900 transition-colors"
+          >
+            <QrCode className="w-4 h-4" />
+          </button>
+
           {/* Installable Tablet/Offline PWA Button (shows when installable or on iOS) */}
           <PWAInstallButton
             variant="header"
@@ -4862,8 +5288,16 @@ ${transitionHtml}`;
                 </button>
 
                 <div className="px-3 py-1.5 mt-1 text-[11px] font-semibold text-slate-400 border-y border-slate-100">
-                  Export Sermon
+                  Share &amp; Export
                 </div>
+                <button
+                  type="button"
+                  onClick={() => openShareQR("app")}
+                  className="w-full text-left px-3.5 py-2 hover:bg-amber-50/70 text-slate-700 flex items-center gap-2.5"
+                >
+                  <QrCode className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <span>Share Link &amp; QR Code</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -8196,93 +8630,114 @@ ${transitionHtml}`;
                       onClick={applyHomileticModeTemplate}
                       className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-medium transition-colors whitespace-nowrap"
                     >
-                      Rebuild for {activeReferenceBadge}
+                      {getEffectiveSermonPassages().length > 1
+                        ? `Rebuild for ${getEffectiveSermonPassages().length} Passages`
+                        : `Rebuild for ${activeReferenceBadge}`}
                     </button>
                     <button
                       type="button"
                       onClick={handleAiGenerateFullSermonFromText}
                       disabled={!!aiLoadingTask}
                       className="px-2 py-1 rounded-md bg-purple-700 hover:bg-purple-800 text-white text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap disabled:opacity-50"
-                      title="Use Gemini AI to craft Title Suggestions, Big Idea, Intro Illustration, and Manuscript from your chosen Scripture text"
+                      title={
+                        getEffectiveSermonPassages().length > 1
+                          ? `Use Gemini AI to weave all ${getEffectiveSermonPassages().length} Sermon Passages into one unified sermon`
+                          : "Use Gemini AI to craft Title Suggestions, Big Idea, Intro Illustration, and Manuscript from your chosen Scripture text"
+                      }
                     >
                       <Sparkles className="w-3 h-3" />
-                      <span>AI Generate All</span>
+                      <span>
+                        {getEffectiveSermonPassages().length > 1
+                          ? `AI Generate All (${getEffectiveSermonPassages().length} Texts)`
+                          : "AI Generate All"}
+                      </span>
                     </button>
                   </div>
                 </div>
 
-                {/* Topical Cross-References Bar (When Topical mode is selected) */}
-                {currentSermon.homileticalMode === "topical" && (
-                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-semibold text-slate-700 mr-1">
-                        Topical Passages:
-                      </span>
-                      {(currentSermon.topicalRefs || []).map((ref, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1 bg-white border border-slate-200 text-slate-800 px-2 py-0.5 rounded-md text-xs"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => parseAndLoadReference(ref, true)}
-                            className="font-medium hover:text-amber-800 hover:underline"
-                          >
-                            {ref}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = (
-                                currentSermon.topicalRefs || []
-                              ).filter((_, i) => i !== idx);
-                              updateCurrentSermon({ topicalRefs: next });
-                            }}
-                            className="text-slate-400 hover:text-rose-600"
-                          >
-                            &times;
-                          </button>
+                {/* Sermon Passages Bar (Available in Expository, Textual & Topical modes for multi-book sermons) */}
+                {(() => {
+                  const activePassages = getEffectiveSermonPassages();
+                  const openPassageAlreadyAdded = activePassages.some(
+                    (r) =>
+                      r.toLowerCase() === activeReferenceBadge.toLowerCase()
+                  );
+                  return (
+                    <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-slate-700 mr-0.5 flex items-center gap-1">
+                          <BookOpen className="w-3.5 h-3.5 text-amber-800" />
+                          <span>Sermon Passages:</span>
                         </span>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="text"
-                        value={newTopicalRef}
-                        onChange={(e) => setNewTopicalRef(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && newTopicalRef.trim()) {
-                            updateCurrentSermon({
-                              topicalRefs: [
-                                ...(currentSermon.topicalRefs || []),
-                                newTopicalRef.trim(),
-                              ],
-                            });
+                        {activePassages.map((ref, idx) => (
+                          <span
+                            key={`${ref}-${idx}`}
+                            className="inline-flex items-center gap-1 bg-white border border-slate-200 text-slate-800 px-2 py-0.5 rounded-md text-xs"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => parseAndLoadReference(ref, false)}
+                              className="font-medium hover:text-amber-800 hover:underline"
+                              title={`Open ${ref} in the Bible Reader`}
+                            >
+                              {ref}
+                            </button>
+                            {activePassages.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeSermonPassageRef(idx)}
+                                className="text-slate-400 hover:text-rose-600"
+                                title={`Remove ${ref}`}
+                                aria-label={`Remove ${ref}`}
+                              >
+                                &times;
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                        {!openPassageAlreadyAdded && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              addSermonPassageRef(activeReferenceBadge)
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100/80 hover:bg-amber-200/80 text-amber-950 border border-amber-300/80 text-[11px] font-semibold transition-colors"
+                            title={`Add the currently open Bible passage (${activeReferenceBadge}) to this sermon`}
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add {activeReferenceBadge}</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={newTopicalRef}
+                          onChange={(e) => setNewTopicalRef(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && newTopicalRef.trim()) {
+                              addSermonPassageRef(newTopicalRef);
+                              setNewTopicalRef("");
+                            }
+                          }}
+                          placeholder="Add verse (e.g. Psalm 23:1-4)"
+                          className="px-2 py-1 text-xs border border-slate-200 rounded bg-white text-slate-800 w-44 focus:outline-none focus:ring-1 focus:ring-amber-700 select-text"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!newTopicalRef.trim()) return;
+                            addSermonPassageRef(newTopicalRef);
                             setNewTopicalRef("");
-                          }
-                        }}
-                        placeholder="Add ref (e.g. John 3:16)"
-                        className="px-2 py-1 text-xs border border-slate-200 rounded bg-white text-slate-800 w-36 focus:outline-none focus:ring-1 focus:ring-amber-700 select-text"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!newTopicalRef.trim()) return;
-                          updateCurrentSermon({
-                            topicalRefs: [
-                              ...(currentSermon.topicalRefs || []),
-                              newTopicalRef.trim(),
-                            ],
-                          });
-                          setNewTopicalRef("");
-                        }}
-                        className="px-2 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-medium"
-                      >
-                        Add
-                      </button>
+                          }}
+                          className="px-2 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded text-xs font-medium"
+                        >
+                          Add
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* The Big Idea (Homiletical Core Proposition Rooted in Scripture) */}
                 <div className="bg-amber-50/70 border border-amber-200/80 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -11953,6 +12408,45 @@ ${transitionHtml}`;
           name: o.name,
           notes: o.notes,
         }))}
+        onNotify={showToast}
+        onOpenShareQR={() => {
+          setShowHandoutGuide(false);
+          openShareQR("sermon");
+        }}
+      />
+
+      <ShareQRModal
+        isOpen={showShareQRModal}
+        onClose={() => setShowShareQRModal(false)}
+        initialMode={shareQRInitialMode}
+        activePassage={activeReferenceBadge}
+        allSermonPassages={getEffectiveSermonPassages()}
+        bibleVersion={bibleVersion}
+        sermonPayload={{
+          title: currentSermon.title,
+          passages: getEffectiveSermonPassages(),
+          version: bibleVersion,
+          series: currentSermon.series,
+          date: currentSermon.date,
+          bigIdea: currentSermon.bigIdea,
+          outline: (currentSermon.outline || []).map((o) => ({
+            name: o.name,
+            notes: o.notes,
+          })),
+        }}
+        onNotify={showToast}
+      />
+
+      <SharedSermonModal
+        sermon={incomingSharedSermon}
+        onClose={() => setIncomingSharedSermon(null)}
+        onOpenPassage={(ref, ver) => {
+          const opened = openPassageFromReferenceString(ref, ver);
+          if (opened) {
+            showToast(`Opened ${ref} (${ver})`);
+          }
+        }}
+        onImportSermon={handleImportSharedSermon}
         onNotify={showToast}
       />
 

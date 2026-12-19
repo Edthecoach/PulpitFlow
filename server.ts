@@ -35,30 +35,46 @@ async function startServer() {
     try {
       const {
         passage = "Romans 8:1-17",
+        passages = [],
         version = "WEB",
         versesText = "",
         mode = "expository",
         series = "",
       } = req.body;
       const ai = getAiClient();
+      const passageList = Array.isArray(passages)
+        ? passages.map((p: any) => String(p).trim()).filter(Boolean)
+        : [];
+      const isMultiPassage = passageList.length > 1;
+      const passageSummary = isMultiPassage
+        ? passageList.join("; ")
+        : passage;
+
+      const multiPassageGuidance = isMultiPassage
+        ? `\nMULTI-PASSAGE SERMON REQUIREMENT:
+- The pastor has chosen ${passageList.length} Scripture passages from across the Bible as the joint foundation of this sermon: ${passageSummary}.
+- Weave ALL ${passageList.length} passages together into ONE cohesive, unified message—do not ignore any passage.
+- Quote actual verses from EACH chosen passage inside <blockquote class="scripture-quote"> tags in the manuscript and explicitly show how these passages illuminate one another in God's redemptive story.
+- Structure the 3 main points and 5 outline sections so every chosen passage carries meaningful weight.`
+        : "";
 
       const systemInstruction = `You are a senior homiletics professor and pastor.
-Given a specific chosen Scripture passage and its exact verse text, generate a cohesive, biblically faithful sermon package tailored strictly to that Scripture text and the selected homiletical mode (${String(mode).toUpperCase()}).
+Given a specific chosen Scripture passage${isMultiPassage ? " set" : ""} and its exact verse text, generate a cohesive, biblically faithful sermon package tailored strictly to ${isMultiPassage ? "these Scripture texts" : "that Scripture text"} and the selected homiletical mode (${String(mode).toUpperCase()}).${multiPassageGuidance}
 
 Requirements:
-1. "title": A compelling, memorable primary sermon title rooted in the chosen Scripture text.
-2. "titleSuggestions": An array of 4 distinct, evocative alternative sermon titles based on this exact passage.
-3. "bigIdea": A single clear sentence stating the core biblical proposition of this specific passage (Fallen Condition Focus + Gospel Remedy).
-4. "introIllustration": A vivid 1-2 paragraph opening sermon illustration (story, historical snapshot, or relatable modern metaphor) that introduces the tension of this specific passage and bridges directly into reading the text.
+1. "title": A compelling, memorable primary sermon title rooted in the chosen Scripture text${isMultiPassage ? "s" : ""}.
+2. "titleSuggestions": An array of 4 distinct, evocative alternative sermon titles based on ${isMultiPassage ? "these passages" : "this exact passage"}.
+3. "bigIdea": A single clear sentence stating the core biblical proposition uniting ${isMultiPassage ? "all chosen passages" : "this specific passage"} (Fallen Condition Focus + Gospel Remedy).
+4. "introIllustration": A vivid 1-2 paragraph opening sermon illustration (story, historical snapshot, or relatable modern metaphor) that introduces the tension of ${isMultiPassage ? "these passages" : "this specific passage"} and bridges directly into reading the text.
 5. "manuscriptHtml": A complete, rich HTML sermon manuscript (using <h1>, <h2>, <p>, <blockquote class="illustration-box">, <blockquote class="scripture-quote">, and <span class="cue-badge cue-pause">[PAUSE]</span> / <span class="cue-badge cue-slide">[SLIDE]</span> / <span class="cue-badge cue-response">[CONGREGATIONAL PRAYER]</span>).
    - Start with <h1>Introduction: [Hook Title]</h1> containing the opening introIllustration inside <blockquote class="illustration-box"><strong>Opening Illustration:</strong> ...</blockquote> and a bridge to the text.
-   - Quote the actual verses from the chosen Scripture (${passage} ${version}) inside <blockquote class="scripture-quote">.
-   - Develop 3 main homiletical points derived directly from the verses of ${passage} (${mode} style), including a Greek/Hebrew word study callout box.
+   - Quote the actual verses from ${passageSummary} (${version}) inside <blockquote class="scripture-quote">.
+   - Develop 3 main homiletical points derived directly from the verses of ${passageSummary} (${mode} style), including a Greek/Hebrew word study callout box.
    - End with a Christ-centered Conclusion & Invitation.
 6. "outline": 5 structured outline sections with "name", "minutes", and "notes" matching the manuscript.
-7. "scratchpad": Original Greek/Hebrew lexical insights and historical context for ${passage}.`;
+7. "scratchpad": Original Greek/Hebrew lexical insights, cross-book connections, and historical context for ${passageSummary}.`;
 
-      const prompt = `Chosen Scripture Reference: ${passage} (${version})
+      const prompt = `Chosen Scripture Reference${isMultiPassage ? "s" : ""}: ${passageSummary} (${version})
 Homiletical Mode: ${mode}
 Sermon Series: ${series || "Standalone"}
 Exact Scripture Verses Text:
@@ -144,23 +160,36 @@ ${versesText}`;
         mode = "expository",
         title = "Untitled Sermon",
         passage = "Romans 8:1-17",
+        passages = [],
         bigIdea = "",
         versesText = "",
       } = req.body;
       const ai = getAiClient();
+      const passageList = Array.isArray(passages)
+        ? passages.map((p: any) => String(p).trim()).filter(Boolean)
+        : [];
+      const isMultiPassage = passageList.length > 1;
+      const passageSummary = isMultiPassage
+        ? passageList.join("; ")
+        : passage;
 
       const systemInstruction = `You are a professor of homiletics and biblical theology specializing in Bryan Chapell, Haddon Robinson, and John Stott's preaching methodologies.
-Produce a structured sermon outline for pastors in JSON format based strictly on the chosen Scripture passage (${passage}).
+Produce a structured sermon outline for pastors in JSON format based strictly on the chosen Scripture ${
+        isMultiPassage
+          ? `passages (${passageSummary}) — weave ALL ${passageList.length} passages together into one cohesive outline so every passage is featured clearly in the headings and notes`
+          : `passage (${passageSummary})`
+      }.
 The homiletical mode is: ${String(mode).toUpperCase()}.
-- If EXPOSITORY: Derive sequential points from the continuous passage verse-by-verse so the biblical text governs the outline divisions.
-- If TEXTUAL: Derive points directly from the grammatical clauses of the anchor verse.
-- If TOPICAL: Structure points around the central doctrine/theme synthesizing biblical evidence across passages.
+- If EXPOSITORY: Derive sequential points directly from the chosen biblical text${isMultiPassage ? "s, showing how each passage builds the message" : " verse-by-verse so the text governs the outline divisions"}.
+- If TEXTUAL: Derive points directly from the grammatical clauses of the anchor verse${isMultiPassage ? "s" : ""}.
+- If TOPICAL: Structure points around the central doctrine/theme synthesizing biblical evidence across the chosen passages.
 Include 5 outline sections totaling roughly 28-32 minutes.`;
 
       const prompt = `Sermon Title: ${title}
-Primary Passage: ${passage}
+Primary Passage${isMultiPassage ? "s" : ""}: ${passageSummary}
 The Big Idea: ${bigIdea || "To be developed from the text"}
-Passage Text Excerpt: ${versesText}`;
+Passage Text Excerpt:
+${versesText}`;
 
       const response = await ai.models.generateContent({
         model: "gemini-3.8-flash",
@@ -244,20 +273,30 @@ Write in clear, well-structured prose without markdown code fences.`;
       const {
         title = "",
         passage = "",
+        passages = [],
         bigIdea = "",
         mode = "expository",
         versesText = "",
       } = req.body;
       const ai = getAiClient();
+      const passageList = Array.isArray(passages)
+        ? passages.map((p: any) => String(p).trim()).filter(Boolean)
+        : [];
+      const passageSummary =
+        passageList.length > 1 ? passageList.join("; ") : passage;
 
-      const systemInstruction = `You are a seasoned preaching consultant. Provide 2 distinct, vivid sermon illustrations tailored directly to the chosen Scripture passage (${passage}), its verse text, and the sermon's Big Idea:
-1. Opening Intro Illustration: A compelling modern or historical narrative hook that introduces the central human tension of ${passage} and bridges directly into reading the Scripture text.
+      const systemInstruction = `You are a seasoned preaching consultant. Provide 2 distinct, vivid sermon illustrations tailored directly to the chosen Scripture ${
+        passageList.length > 1 ? "passages" : "passage"
+      } (${passageSummary}), ${
+        passageList.length > 1 ? "their shared biblical thread" : "its verse text"
+      }, and the sermon's Big Idea:
+1. Opening Intro Illustration: A compelling modern or historical narrative hook that introduces the central human tension of ${passageSummary} and bridges directly into reading the Scripture text.
 2. Application Illustration: A relatable metaphor or true story that illuminates the Gospel resolution found in these verses.
 Keep the tone warm, reverent, and ready for the pulpit.`;
 
       const response = await ai.models.generateContent({
         model: "gemini-3.8-flash",
-        contents: `Sermon Title: ${title}\nChosen Scripture Passage: ${passage}\nHomiletical Mode: ${mode}\nThe Big Idea: ${bigIdea}\nScripture Text:\n${versesText}`,
+        contents: `Sermon Title: ${title}\nChosen Scripture Passage(s): ${passageSummary}\nHomiletical Mode: ${mode}\nThe Big Idea: ${bigIdea}\nScripture Text:\n${versesText}`,
         config: {
           systemInstruction,
         },

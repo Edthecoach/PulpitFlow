@@ -207,3 +207,81 @@ export async function fetchScriptureExcerpt(
 
   return `[${ref.canonicalRef} (${version}) — Connect online once to cache this verse text]`;
 }
+
+/**
+ * Parses any human-entered Scripture reference string—either a verse/range
+ * ("Psalm 23:1-4", "John 10:11") or a whole chapter ("Romans 8", "Psalm 23")—
+ * and returns its verse text in the requested translation.
+ */
+export async function fetchReferenceStringExcerpt(
+  refStr: string,
+  version: string = "WEB"
+): Promise<{ canonicalRef: string; text: string }> {
+  const cleaned = (refStr || "").trim();
+  if (!cleaned) return { canonicalRef: "", text: "" };
+
+  // 1. Try verse-level match first
+  const detected = detectLatestScriptureRef(cleaned);
+  if (detected) {
+    const text = await fetchScriptureExcerpt(detected, version);
+    return { canonicalRef: detected.canonicalRef, text };
+  }
+
+  // 2. Fallback: whole chapter match (e.g. "Psalm 23", "Romans 8", "1 Cor 13")
+  const chapterMatch = cleaned.match(
+    /^([1-3]?\s?[A-Za-z.]+(?:\s+of\s+Solomon)?)\s+(\d{1,3})$/i
+  );
+  if (chapterMatch) {
+    const book = resolveCanonicalBook(chapterMatch[1]);
+    const chapter = parseInt(chapterMatch[2], 10);
+    if (book && chapter >= 1 && chapter <= (BIBLE_BOOK_CHAPTERS[book] || 150)) {
+      const canonicalRef = `${book} ${chapter}`;
+      const cacheKey = `${canonicalRef}|${version}`;
+      if (fetchedVerseCache[cacheKey]) {
+        return { canonicalRef, text: fetchedVerseCache[cacheKey] };
+      }
+
+      try {
+        const url = `https://bible-api.com/${encodeURIComponent(
+          canonicalRef
+        )}?translation=${version.toLowerCase()}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.verses) && data.verses.length > 0) {
+            const formatted = data.verses
+              .slice(0, 16)
+              .map((v: any) => `(${v.verse}) ${String(v.text).trim()}`)
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (formatted) {
+              fetchedVerseCache[cacheKey] = formatted;
+              return { canonicalRef, text: formatted };
+            }
+          }
+        }
+      } catch {
+        // Fall through to embedded offline chapter
+      }
+
+      const embeddedChapter = EMBEDDED_BIBLE[canonicalRef];
+      if (embeddedChapter && embeddedChapter.length > 0) {
+        const formatted = embeddedChapter
+          .slice(0, 16)
+          .map((v) => `(${v.v}) ${v.text}`)
+          .join(" ");
+        fetchedVerseCache[cacheKey] = formatted;
+        return { canonicalRef, text: formatted };
+      }
+
+      return {
+        canonicalRef,
+        text: `[${canonicalRef} (${version}) — Connect online once to load chapter text]`,
+      };
+    }
+  }
+
+  return { canonicalRef: cleaned, text: `[${cleaned}]` };
+}
+

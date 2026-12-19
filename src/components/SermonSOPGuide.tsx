@@ -67,9 +67,9 @@ const SOP_MODULES: SOPModule[] = [
       },
       {
         id: "sop1-2",
-        action: "Anchor the sermon to your passage",
+        action: "Anchor one or multiple passages from different books",
         detail:
-          "Click Set as Sermon Text so your sermon metadata, Title Suggestions, Big Idea, and AI study helpers stay grounded in that passage.",
+          "Click Set as Sermon Text to anchor your primary passage. To base your sermon on two or more verses from different books in any mode (Expository, Textual, or Topical), open Details → Sermon Passages, browse to each verse and click + Add (or type references like Psalm 23:1-4 and John 10:11), then click AI Generate All, Generate Outline, or Rebuild to weave every passage together.",
       },
       {
         id: "sop1-3",
@@ -287,9 +287,9 @@ const SOP_MODULES: SOPModule[] = [
       },
       {
         id: "sop6-5",
-        action: "Export or Print backups anytime",
+        action: "Share via QR Code & Link or Export backups anytime",
         detail:
-          "Use Menu → Export Markdown (.md), Copy Plain Text, or Print Manuscript whenever you need an external copy for church archives or media teams.",
+          "Click the QR button in the top bar (or Menu → Share Link & QR Code) to share PulpitFlow, a specific Scripture passage, or a scannable Sermon Summary card as a link, downloadable PNG slide graphic, or printable card. You can also export Markdown (.md), Copy Plain Text, or Print Manuscript anytime.",
       },
     ],
     proTip:

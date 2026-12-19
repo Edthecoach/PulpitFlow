@@ -631,6 +631,13 @@
   color: #bae6fd;
 }
 
+/* Always keep QR codes crisp black-on-white in both Light and Dark themes */
+.qr-code-frame,
+.dark-theme .qr-code-frame {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+
 /* Print optimization */
 @media print {
   body * {

@@ -8,6 +8,7 @@ import {
   FileText,
   Loader2,
   Printer,
+  QrCode,
   Sparkles,
   Users,
   X,
@@ -25,6 +26,7 @@ interface HandoutGuideModalProps {
   manuscriptPlainText: string;
   outlinePoints: { name: string; notes: string }[];
   onNotify: (msg: string) => void;
+  onOpenShareQR?: () => void;
 }
 
 function buildLocalFallbackGuide(
@@ -130,6 +132,7 @@ export const HandoutGuideModal: React.FC<HandoutGuideModalProps> = ({
   manuscriptPlainText,
   outlinePoints,
   onNotify,
+  onOpenShareQR,
 }) => {
   const [activeTab, setActiveTab] = useState<"bulletin" | "smallgroup">("bulletin");
   const [showAnswers, setShowAnswers] = useState(false);
@@ -468,6 +471,17 @@ export const HandoutGuideModal: React.FC<HandoutGuideModalProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
             </button>
+            {onOpenShareQR && (
+              <button
+                type="button"
+                onClick={onOpenShareQR}
+                className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Generate a scannable QR code and shareable link for this sermon"
+              >
+                <QrCode className="w-3.5 h-3.5 text-amber-800" />
+                <span>QR &amp; Link</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePrintSheet}
